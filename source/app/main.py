@@ -4,14 +4,17 @@ from __future__ import annotations
 import base64
 import json
 import os
+import getpass
 import secrets
 import signal
+import socket
 import sys
 import threading
 from pathlib import Path
 
 from PyQt6 import sip
 from PyQt6.QtCore import QObject, Qt, QTimer, QUrl, pyqtSignal, pyqtSlot
+from PyQt6.QtGui import QColor
 from PyQt6.QtWebChannel import QWebChannel
 from PyQt6.QtWebEngineCore import QWebEnginePage, QWebEngineSettings
 from PyQt6.QtWebEngineWidgets import QWebEngineView
@@ -139,7 +142,7 @@ class Bridge(QObject):
         cwd = self.cwd(i)
         home = str(Path.home())
         short = "~" + cwd[len(home):] if cwd == home or cwd.startswith(home + "/") else cwd
-        return json.dumps({"cwd": cwd, "short": short, "branch": completion.branch(cwd)})
+        return json.dumps({"cwd": cwd, "short": short, "branch": completion.branch(cwd), "who": f"{getpass.getuser()}@{socket.gethostname().split('.')[0]}"})
 
     @pyqtSlot(int, str, str)
     def complete(self, i: int, line: str, names: str) -> None:
@@ -203,6 +206,26 @@ class Bridge(QObject):
         name, ok = QInputDialog.getText(self.window_, NAME, f"Model name for {provider}:")
         return name.strip() if ok else ""
 
+    # the window: its title bar is part of the page
+    @pyqtSlot(str)
+    def windowDo(self, what: str) -> None:
+        w = self.window_
+        h = w.windowHandle()
+        if what == "move" and h:
+            h.startSystemMove()
+        elif what == "min":
+            w.showMinimized()
+        elif what == "max":
+            w.showNormal() if w.isMaximized() else w.showMaximized()
+        elif what == "close":
+            QTimer.singleShot(0, w.close)
+        elif what.startswith("size-") and h and not w.isMaximized():
+            sides = {"n": Qt.Edge.TopEdge, "s": Qt.Edge.BottomEdge, "e": Qt.Edge.RightEdge, "w": Qt.Edge.LeftEdge}
+            edges = Qt.Edge(0)
+            for c in what[5:]:
+                edges |= sides[c]
+            h.startSystemResize(edges)
+
     # clipboard
     @pyqtSlot(str)
     def copy(self, text: str) -> None:
@@ -236,6 +259,9 @@ class Window(QMainWindow):
         s = self.page.settings()
         s.setAttribute(QWebEngineSettings.WebAttribute.LocalContentCanAccessRemoteUrls, False)
         self.bridge = Bridge(self)
+        self.page.setBackgroundColor(QColor("#000000"))
+        if not json.loads(self.bridge.settings()).get("frame"):
+            self.setWindowFlag(Qt.WindowType.FramelessWindowHint)
         self.channel = QWebChannel(self.page)
         self.channel.registerObject("bridge", self.bridge)
         self.page.setWebChannel(self.channel)

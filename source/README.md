@@ -6,7 +6,8 @@ A terminal with AI help. It uses the AI programs you are already logged in to (C
     ./run.sh --add-to-menu   add it to the apps menu
 
 ## Using it
-One box at the bottom takes both commands and questions. The button on its left shows which it will be: **Command** or **Chat**.
+You type on the terminal's own line, which moves down as you work. It takes both commands and questions; the label on its right
+shows which it will be: **Command** or **Chat**. Ctrl+Shift+P opens the command palette: every action, model and earlier command.
 
 - **Commands** become blocks: folder, command, output, time, and buttons to copy, run again or attach to a question.
 - **Chat:** type a sentence. The answer appears in the same scroll. **Insert** puts a suggested command in the box; you press Enter.

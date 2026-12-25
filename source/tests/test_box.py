@@ -107,3 +107,16 @@ def test_completion(tmp_path):
     assert c("ab") == {"start": 0, "items": ["abc"]} and c("x | ab")["items"] == ["abc"]
     assert c("what is @ab")["items"] == ["@ab.txt"]
     c("ls $(touch pwned)"); c("ls `touch pwned"); assert not (tmp_path / "pwned").exists()
+
+
+def test_input_moves_down_and_palette(ui):
+    top = lambda: ui.js("return Math.round($('line').getBoundingClientRect().top)")
+    fits = "Math.round(document.querySelector('footer').getBoundingClientRect().bottom) <= innerHeight + 1"
+    a = top(); assert a < 90 and ui.js("return $('hints').classList.contains('show')")        # a new tab: at the top, with hints
+    ui.do("echo hi"); time.sleep(.2); b = top(); assert a < b < 250
+    ui.do("seq 1 100"); time.sleep(.2); assert top() > 400 and ui.js(f"return {fits} && atEnd(cur)")   # full: stays at the bottom edge
+    assert ui.js("return cur.term.rows") > 20
+    ui.js("clearFeed(cur)"); time.sleep(.2); assert top() == a
+    ui.js("$('ask').dispatchEvent(new KeyboardEvent('keydown',{key:'P',ctrlKey:true,shiftKey:true,bubbles:true,cancelable:true}))")
+    ui.js("$('pq').value='opus'; $('pq').oninput(); $('pq').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}))")
+    assert ui.js("return [cur.model, $('palette').hidden, document.activeElement.id]") == ["claude:opus", True, "ask"]

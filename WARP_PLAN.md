@@ -14,6 +14,7 @@ Reference copy of Warp: `~/Downloads/warp-master` (read only: don't run or chang
 Steps 1 to 5 below, except where noted: one box for commands and chat, blocks and conversation in one scroll, sentence detection both ways,
 attached blocks and `@file` with a label for what is sent, slash commands, Tab completion, history search and suggestions.
 Still open from those: `/plan` and `/compact`, attaching selected text, a file picker for `@` beyond Tab, a list of real lines the detection got wrong.
+Version 0.3: the look follows Warp's (black, typing on the prompt line, one top bar, hints in an empty tab, command palette on Ctrl+Shift+P).
 **Next: step 6.** `/classic` keeps the shell's own prompt available.
 
 ## Steps, in order

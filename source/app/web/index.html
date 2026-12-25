@@ -8,7 +8,9 @@
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
-<header><div id="tabs" role="tablist"></div><button id="new" title="New tab (Ctrl+Shift+T)">+</button></header>
+<header><div id="tabs" role="tablist"></div><button id="new" title="New tab (Ctrl+Shift+T)">+</button><div id="drag"></div>
+  <button id="find" class="ic" title="Command palette (Ctrl+Shift+P)"><svg viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5 14 14"/></svg></button>
+  <span id="win"><button data-w="min" class="ic" title="Minimize"><svg viewBox="0 0 16 16"><path d="M4 8h8"/></svg></button><button data-w="max" class="ic" title="Maximize"><svg viewBox="0 0 16 16"><path d="M4.5 4.5h7v7h-7z"/></svg></button><button data-w="close" class="ic" title="Close"><svg viewBox="0 0 16 16"><path d="m4.5 4.5 7 7m0-7-7 7"/></svg></button></span></header>
 <main id="terms"></main>
 <section id="answer" hidden>
   <div class="bar"><span>Conversation</span><span class="grow"></span>
@@ -19,13 +21,16 @@
   <div id="menu" role="listbox" hidden></div>
   <div id="chips"></div>
   <div id="line">
-    <button id="mode" title="Command or chat. Click or press Ctrl+I to switch by hand."></button>
+    <span id="prompt"></span>
     <div id="edit"><div id="ghost" aria-hidden="true"></div><textarea id="ask" rows="1" autocomplete="off" spellcheck="false" aria-label="Command or question"></textarea></div>
+    <button id="mode" title="Command or chat. Click or press Ctrl+I to switch by hand."></button>
     <select id="model" title="Which AI answers in this tab"></select>
     <button id="go">Run</button>
     <button id="agent" title="Open the AI's own agent in a new tab, in this folder. It asks before changing things.">Agent</button>
   </div>
 </footer>
+<section id="hints" aria-hidden="true"><div><span>Command palette</span><kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>P</kbd></div><div><span>Search commands</span><kbd>Ctrl</kbd><kbd>R</kbd></div><div><span>Chat</span><kbd>Ctrl</kbd><kbd>I</kbd></div><div><span>Slash commands</span><kbd>/</kbd></div></section>
+<div id="palette" hidden><div class="sheet"><input id="pq" placeholder="Search actions, models and earlier commands" aria-label="Command palette" autocomplete="off" spellcheck="false"><div id="plist" role="listbox"></div></div></div>
 <script src="qrc:///qtwebchannel/qwebchannel.js"></script>
 <script src="vendor/xterm.js"></script>
 <script src="vendor/addon-fit.js"></script>

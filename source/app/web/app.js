@@ -3,20 +3,20 @@ const $ = id => document.getElementById(id);
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
 const tabs = new Map();          // id -> tab
 let bridge, cur = null, prefs = {}, found = [];
-let THEME = { background: '#15171c', foreground: '#d9dce3', cursor: '#d97757', selectionBackground: '#3c4658' };
+let THEME = { background: '#000000', foreground: '#d9dce3', cursor: '#d97757', selectionBackground: '#3c4658' };
 
 // ── tabs ────────────────────────────────────────────────────────────────────────────────────────────────────────
 // A tab is either "box" (blocks and conversation in one scroll, commands typed in the box below) or a plain terminal
 // (agents, shells other than bash, and /classic), where the terminal fills the tab and the shell shows its own prompt.
 function openTab(agent) {
-  const box = el('div', 'term'), feed = el('div', 'feed'), live = el('div', 'live idle'), screen = el('div', 'screen');
-  live.append(screen); feed.append(live); box.append(feed); $('terms').append(box);
+  const box = el('div', 'term'), scroll = el('div', 'scroll'), feed = el('div', 'feed'), live = el('div', 'live idle'), screen = el('div', 'screen');
+  live.append(screen); feed.append(live); scroll.append(feed); box.append(scroll); $('terms').append(box);
   const term = new Terminal({ allowProposedApi: true, scrollback: 10000, fontSize: prefs.fontSize || 14, theme: THEME,
     fontFamily: '"JetBrains Mono","Fira Code","DejaVu Sans Mono",monospace', cursorBlink: true });
   const fit = new FitAddon.FitAddon();
-  screen.style.height = Math.max(100, $('terms').clientHeight - 16) + 'px';
+  screen.style.height = Math.max(100, room() - 16) + 'px';
   term.loadAddon(fit); term.open(screen); fit.fit();
-  const t = { term, fit, box, feed, live, screen, agent, blocks: [], state: 'busy', typed: false, line: '', names: new Set(), turns: [], open: false,
+  const t = { term, fit, box, scroll, feed, live, screen, agent, blocks: [], state: 'busy', typed: false, line: '', names: new Set(), turns: [], open: false,
     history: [], attached: new Set(), draft: '', lock: null, place: {}, model: agent ? agent.key : (cur ? cur.model : prefs.model), title: agent ? agent.provider : 'shell' };
   bridge.openTab(JSON.stringify({ cols: term.cols, rows: term.rows, from: cur && cur.id, agent, classic: !!prefs.classic }), r => {
     r = JSON.parse(r);
@@ -27,6 +27,7 @@ function openTab(agent) {
     const x = el('button', '', '×'); x.title = 'Close tab (Ctrl+Shift+W)'; x.onclick = e => { e.stopPropagation(); closeTab(t); };
     t.head.append(t.label, x); t.head.onmousedown = () => show(t); $('tabs').append(t.head);
     wire(t); show(t);
+    t.watch = new ResizeObserver(() => requestAnimationFrame(() => { if (t === cur) layout(); })); t.watch.observe(feed);
     for (const b of (early.get(t.id) || [])) feed_(t, b);
     early.delete(t.id);
   });
@@ -34,7 +35,7 @@ function openTab(agent) {
 function closeTab(t) { if (t.dead) return drop(t); t.closing = true; bridge.closeTab(t.id); }
 function drop(t) {
   const list = [...tabs.values()], i = list.indexOf(t), n = list[i + 1] || list[i - 1];
-  tabs.delete(t.id); t.term.dispose(); t.box.remove(); t.head.remove();
+  tabs.delete(t.id); if (t.watch) t.watch.disconnect(); t.term.dispose(); t.box.remove(); t.head.remove();
   if (cur === t) { cur = null; if (n) show(n); else openTab(); }
 }
 const early = new Map();         // output that arrives before openTab has answered
@@ -51,11 +52,21 @@ const focusRight = () => { if (cur) cur.inBox && cur.state === 'prompt' ? $('ask
 function size(t) {
   if (!t.box.classList.contains('on')) return;
   const end = atEnd(t);
-  t.screen.style.height = t.inBox && !fullScreen(t) ? Math.max(100, t.feed.clientHeight - 16) + 'px' : '';
+  layout();
+  t.screen.style.height = t.inBox && !fullScreen(t) ? Math.max(100, room() - 16) + 'px' : '';
   t.fit.fit(); grow(t); if (end) toEnd(t);
 }
-const atEnd = t => t.feed.scrollHeight - t.feed.scrollTop - t.feed.clientHeight < 60;
-const toEnd = t => { t.feed.scrollTop = t.feed.scrollHeight; };
+// The input follows the last block down the window and stops at the bottom edge, where the blocks start to scroll.
+const room = () => innerHeight - document.querySelector('header').offsetHeight - ($('hints').parentElement.querySelector('footer').offsetHeight || 0);
+function layout() {
+  const t = cur; if (!t) return;
+  const flows = t.inBox && !fullScreen(t), end = atEnd(t);
+  $('terms').style.flex = flows ? '0 0 ' + Math.min(room(), t.feed.offsetHeight + 1) + 'px' : '1 1 0';
+  $('hints').hidden = !flows; $('hints').classList.toggle('show', flows && !t.blocks.length && !t.turns.length && t.state !== 'busy');
+  if (end) toEnd(t);
+}
+const atEnd = t => t.scroll.scrollHeight - t.scroll.scrollTop - t.scroll.clientHeight < 60;
+const toEnd = t => { t.scroll.scrollTop = t.scroll.scrollHeight; };
 // The running program's terminal is as tall as what it has printed so far.
 function grow(t) {
   if (!t.inBox || t.state !== 'busy') return;
@@ -115,13 +126,20 @@ function boxMark(t, p) {
     note(t, 'That command isn’t finished: a quote or bracket is still open.');
   }
 }
+function promptParts(t) {
+  const p = t.place, out = [];
+  if (t.venv) out.push(el('span', 'p-env', `(${t.venv}) `));
+  out.push(el('span', 'p-who', p.who || ''), ':', el('span', 'p-dir', p.short || '~'));
+  if (p.branch) out.push(el('span', 'p-git', ` (${p.branch})`));
+  out.push('$ '); return out;
+}
 function addBlock(t, command) {
   const b = { command, el: el('div', 'block running'), pre: el('pre', 'out'), at: Date.now() };
   const head = el('div', 'head');
-  b.where = el('div', 'where', [t.venv, t.place.short, t.place.branch].filter(Boolean).join('  ·  '));
   b.info = el('span', 'info'); b.acts = el('span', 'acts2');
-  head.append(el('pre', 'command', command), b.info, b.acts);
-  if (command) b.el.append(b.where, head);
+  const line = el('pre', 'command'); line.append(...promptParts(t), command);
+  const side = el('span', 'side'); side.append(b.info, b.acts); head.append(side, line);
+  if (command) b.el.append(head);
   b.el.append(b.pre); t.feed.append(b.el, t.live);
   while (t.feed.children.length > 400) t.feed.firstChild.remove();
   return b;
@@ -143,7 +161,7 @@ function endBlock(t, b, code) {
   btn('Copy', 'Copy the output', () => bridge.copy(b.pre.textContent));
   t.blocks.push(b); if (t.blocks.length > 400) t.blocks.shift();
 }
-function clearFeed(t) { for (const c of [...t.feed.children]) if (c !== t.live) c.remove(); t.blocks = []; t.attached.clear(); if (t === cur) refresh(); }
+function clearFeed(t) { t.turns = t.ask ? t.turns : []; for (const c of [...t.feed.children]) if (c !== t.live) c.remove(); t.blocks = []; t.attached.clear(); if (t === cur) refresh(); }
 // Something in the background printed while the shell was waiting: show it instead of losing it.
 function background(t) {
   if (t.state !== 'prompt' || t.sent || t.cancelled || !t.done || t.done.isDisposed) return;
@@ -384,17 +402,22 @@ const save = () => bridge.saveSettings(JSON.stringify(prefs));
 ['black','red','green','yellow','blue','magenta','cyan','white'].forEach((n, i) => { THEME[n] = PAL[i]; THEME['bright' + n[0].toUpperCase() + n.slice(1)] = PAL[i + 8]; });
 
 // ── keys and buttons ────────────────────────────────────────────────────────────────────────────────────────────
+function zoom(d) {
+  prefs.fontSize = d ? Math.min(28, Math.max(8, (prefs.fontSize || 14) + d)) : 14; save(); textSize();
+  for (const t of tabs.values()) t.term.options.fontSize = prefs.fontSize;
+  refresh(); size(cur);
+}
+const textSize = () => document.body.style.setProperty('--fs', (prefs.fontSize || 14) + 'px');
 function shortcut(e) {
   if (!e.ctrlKey || e.altKey) return false;
   const k = e.key.toLowerCase(), list = [...tabs.values()];
-  const zoom = d => { prefs.fontSize = d ? Math.min(28, Math.max(8, (prefs.fontSize || 14) + d)) : 14; save(); for (const t of list) t.term.options.fontSize = prefs.fontSize; size(cur); };
   let f;
   if (k === 'tab' && list.length) f = () => show(list[(list.indexOf(cur) + (e.shiftKey ? -1 : 1) + list.length) % list.length]);
   else if (k === '=' || k === '+') f = () => zoom(1);
   else if (k === '-' ) f = () => zoom(-1);
   else if (k === '0') f = () => zoom(0);
   else if (e.shiftKey) f = { t: () => openTab(), w: () => cur && closeTab(cur), a: () => $('ask').focus(),
-    c: () => { const s = cur && cur.term.hasSelection() ? cur.term.getSelection() : getSelection().toString() || box.value.slice(box.selectionStart, box.selectionEnd); if (s) bridge.copy(s); },
+    p: () => openPalette(), c: () => { const s = cur && cur.term.hasSelection() ? cur.term.getSelection() : getSelection().toString() || box.value.slice(box.selectionStart, box.selectionEnd); if (s) bridge.copy(s); },
     v: () => bridge.paste(s => { if (!s || !cur) return; if (document.activeElement === box) { box.setRangeText(s, box.selectionStart, box.selectionEnd, 'end'); refresh(); } else cur.term.paste(s); }) }[k];
   if (!f) return false;
   e.preventDefault(); e.stopPropagation(); f(); return true;
@@ -405,6 +428,46 @@ document.addEventListener('keydown', e => {
   if (cur && cur.inBox && e.target === document.body && e.key.length === 1 && !e.ctrlKey && !e.altKey) $('ask').focus();   // typing always lands in the box
 });
 $('new').onclick = () => openTab();
+$('find').onclick = () => openPalette();
+for (const b of document.querySelectorAll('[data-w]')) b.onclick = () => bridge.windowDo(b.dataset.w);
+$('drag').onmousedown = e => { if (e.button === 0 && e.detail === 1) bridge.windowDo('move'); };
+$('drag').ondblclick = () => bridge.windowDo('max');
+function edges() {                                           // without a system title bar, the window's edges are ours too
+  $('win').hidden = !!prefs.frame; if (prefs.frame) return;
+  for (const s of ['n', 's', 'e', 'w', 'ne', 'nw', 'se', 'sw']) { const d = el('div', 'edge ' + s); d.onmousedown = e => { e.preventDefault(); bridge.windowDo('size-' + s); }; document.body.append(d); }
+}
+
+// ── command palette (Ctrl+Shift+P) ──────────────────────────────────────────────────────────────────────────────
+let pal = null;
+function openPalette() {
+  if (!cur) return;
+  const act = (text, hint, run) => ({ text, hint, run }), t = cur;
+  pal = { at: 0, all: [act('New tab', 'Ctrl+Shift+T', () => openTab()), act('Close tab', 'Ctrl+Shift+W', () => closeTab(t)),
+    act('New conversation', '/new', () => slash(t, 'new', '')), act('Clear the screen', 'Ctrl+L', () => t.inBox ? clearFeed(t) : t.term.clear()),
+    act('Open the agent here', '/agent', () => startAgent('')), act('Bigger text', 'Ctrl +', () => zoom(1)), act('Smaller text', 'Ctrl -', () => zoom(-1)),
+    act('Sentence detection on or off', '/autochat', () => slash(t, 'autochat', '')), act('Shell’s own prompt on or off for new tabs', '/classic', () => slash(t, 'classic', '')),
+    act('System title bar on or off', 'after a restart', () => { prefs.frame = !prefs.frame; save(); note(t, 'The title bar changes the next time you start the app.'); }), act('Help', '/help', () => slash(t, 'help', '')),
+    ...[...$('model').options].filter(o => !o.disabled && o.value && o.value[0] !== '+').map(o => act('Use ' + o.text, 'model', () => slash(t, 'model', o.value)))] };
+  $('palette').hidden = false; $('pq').value = ''; drawPalette(); $('pq').focus();
+}
+function closePalette() { pal = null; $('palette').hidden = true; focusRight(); }
+function drawPalette() {
+  const words = $('pq').value.toLowerCase().split(/\s+/).filter(Boolean), fits = s => words.every(w => s.toLowerCase().includes(w));
+  pal.now = pal.all.filter(a => fits(a.text + ' ' + a.hint));
+  if (words.length && cur.inBox) pal.now.push(...[...cmds].reverse().filter(fits).slice(0, 30).map(c => ({ text: c, hint: 'earlier command', run: () => fill(c, 'cmd') })));
+  pal.at = Math.min(pal.at, Math.max(0, pal.now.length - 1));
+  $('plist').replaceChildren(...pal.now.map((a, i) => { const r = el('div', i === pal.at ? 'on' : ''); r.append(el('span', '', a.text), el('small', '', a.hint)); r.onmousedown = e => { e.preventDefault(); pal.at = i; runPalette(); }; return r; }));
+  if (!pal.now.length) $('plist').append(el('p', '', 'Nothing matches.')); else $('plist').children[pal.at].scrollIntoView({ block: 'nearest' });
+}
+function runPalette() { const a = pal.now[pal.at]; if (!a) return; closePalette(); a.run(); }
+$('pq').oninput = () => { pal.at = 0; drawPalette(); };
+$('pq').onkeydown = e => {
+  const n = pal.now.length, k = e.key;
+  if (k === 'Escape') closePalette(); else if (k === 'Enter') runPalette();
+  else if ((k === 'ArrowDown' || k === 'ArrowUp') && n) { pal.at = (pal.at + (k === 'ArrowUp' ? n - 1 : 1)) % n; drawPalette(); } else return;
+  e.preventDefault(); e.stopPropagation();
+};
+$('palette').onmousedown = e => { if (e.target === $('palette')) closePalette(); };
 
 // ── the box ─────────────────────────────────────────────────────────────────────────────────────────────────────
 const box = $('ask');
@@ -437,10 +500,9 @@ function refresh() {
   $('mode').textContent = { cmd: 'Command', chat: 'Chat', slash: 'Slash' }[mode]; $('mode').className = 'm-' + mode + (t.lock ? ' locked' : ''); $('mode').hidden = !t.inBox;
   $('go').textContent = t.ask ? 'Stop' : mode === 'chat' ? 'Ask' : 'Run';
   box.placeholder = !t.inBox ? (t.open && t.turns.length ? 'Reply. Esc goes back to the terminal.' : 'Ask here, or just type a sentence at the prompt.')
-    : t.state === 'busy' ? 'A command is running. You can still ask a question.' : 'Type a command, or ask in plain English';
+    : t.state === 'busy' ? 'A command is running. You can still ask a question.' : 'Type a command, or just say what you want';
   const chips = [];
   if (t.inBox) {
-    for (const [cls, text] of [['venv', t.venv], ['cwd', t.place.short], ['branch', t.place.branch]]) if (text) chips.push(el('span', 'chip ' + cls, text));
     const list = mode === 'chat' ? going(t) : [...t.attached];
     for (const b of list) {
       const c = el('button', 'chip send', 'sends: ' + b.command.split('\n')[0].slice(0, 40) + '  ×'); c.title = 'Goes with your question. Click to leave it out.';
@@ -448,10 +510,15 @@ function refresh() {
     }
     for (const f of files) chips.push(el('span', 'chip send', 'sends: ' + f));
   }
+  $('prompt').hidden = !t.inBox; $('prompt').className = 'p-' + mode;
+  $('prompt').replaceChildren(...(mode === 'chat' ? [el('span', 'p-ask', 'ask ')] : promptParts(t)));
+  $('go').hidden = t.inBox && !t.ask;
+  $('line').classList.toggle('long', t.inBox && $('prompt').textContent.length * (prefs.fontSize || 14) * .6 > innerWidth * .4);   // long folder: type on the next line
   $('chips').replaceChildren(...chips); $('chips').hidden = !chips.length;
   box.style.height = 'auto'; box.style.height = Math.min(box.scrollHeight, 190) + 'px';
   const hint = t.inBox && mode === 'cmd' && !menu && v.length > 1 && !v.includes('\n') && box.selectionStart === v.length ? [...cmds].reverse().find(c => c.startsWith(v) && c !== v && !c.includes('\n')) : null;
   t.hint = hint || ''; $('ghost').replaceChildren(el('span', 'typed', v), hint ? hint.slice(v.length) : '');
+  layout();
 }
 const filesIn = v => [...v.matchAll(/(?:^|\s)@((?:\\.|[^\s\\])+)/g)].map(m => m[1].replace(/\\(.)/g, '$1'));
 function fill(text, lock = null) { if (!cur) return; box.value = text; cur.lock = lock; past = null; closeMenu(); refresh(); box.focus(); box.setSelectionRange(text.length, text.length); }
@@ -501,6 +568,7 @@ function drawMenu() {
     const r = el('div', i === menu.at ? 'on' : ''); r.setAttribute('role', 'option'); r.append(el('span', '', it.text)); if (it.hint) r.append(el('small', '', it.hint));
     r.onmousedown = e => { e.preventDefault(); menu.at = i; choose(); }; return r;
   }));
+  m.classList.toggle('up', innerHeight - document.querySelector('footer').getBoundingClientRect().bottom < 250);
   m.children[menu.at].scrollIntoView({ block: 'nearest' });
 }
 function choose() { const m = menu; closeMenu(); m.pick(m.items[m.at].text); }
@@ -580,5 +648,5 @@ new QWebChannel(qt.webChannelTransport, ch => {
   bridge.ai.connect(onAi);
   bridge.completed.connect(onCompleted);
   bridge.models.connect(s => { found = JSON.parse(s); pickModel(cur && cur.model); });
-  bridge.settings(s => { prefs = JSON.parse(s); bridge.history(h => cmds = JSON.parse(h)); bridge.commands(c => programs = new Set(JSON.parse(c))); openTab(); bridge.findModels(); pickModel(); });
+  bridge.settings(s => { prefs = JSON.parse(s); textSize(); edges(); bridge.history(h => cmds = JSON.parse(h)); bridge.commands(c => programs = new Set(JSON.parse(c))); openTab(); bridge.findModels(); pickModel(); });
 });
