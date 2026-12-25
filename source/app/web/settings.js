@@ -164,11 +164,12 @@ const sel = (k, label, opts, hint) => ({ k, label, opts, hint }), num = (k, labe
 const own = (label, draw, hint) => ({ label, draw, hint });
 const PAGES = [
   ['look', 'Appearance', '', () => [
+    'Size', num('zoom', 'Text and icon size', 70, 200, 5, 'Makes the whole app bigger or smaller: text, icons, buttons and menus. Changes when you let go.', '%'), num('fontSize', 'Terminal text only', 8, 28, 1, 'Commands and their output. Also Ctrl + and Ctrl -.', 'px'),
     'Theme', own('Theme', themeCards), ...(opt('theme') === 'custom' ? [own('Custom colors', customColors)] : []),
-    'Window', num('opacity', 'Window opacity', 30, 100, 5, 'Needs a desktop with transparency effects.', '%'), num('zoom', 'Size of everything', 70, 160, 10, '', '%'), yes('frame', 'Use the system’s title bar', 'Changes the next time you start the app.'),
+    'Window', num('opacity', 'Window opacity', 30, 100, 5, 'Needs a desktop with transparency effects.', '%'), yes('frame', 'Use the system’s title bar', 'Changes the next time you start the app.'),
     'Input', sel('inputAt', 'Input position', { flow: 'Follows the output down', bottom: 'Always at the bottom' }), yes('promptWho', 'Show user and computer name'), yes('promptDir', 'Show the folder'), yes('promptGit', 'Show the git branch'), yes('promptOwnLine', 'Type on the line below the prompt'),
     'Blocks', yes('compact', 'Compact mode', 'Less space between commands.'), yes('dividers', 'Lines between blocks'), yes('jump', 'Button to jump to the newest output'), yes('hints', 'Shortcut hints in an empty tab'),
-    'Text', sel('font', 'Terminal font', { '': 'Default', ...Object.fromEntries((info.fonts || []).map(f => [f, f])) }), num('fontSize', 'Text size', 8, 28, 1, '', 'px'), num('lineHeight', 'Line height of finished output', 1, 2, .05),
+    'Text', sel('font', 'Terminal font', { '': 'Default', ...Object.fromEntries((info.fonts || []).map(f => [f, f])) }), num('lineHeight', 'Line height of finished output', 1, 2, .05),
     'Cursor', sel('cursor', 'Cursor in running programs', { block: 'Block', bar: 'Bar', underline: 'Underline' }), yes('blink', 'Blinking cursor'),
     'Tabs', yes('vertical', 'Vertical tabs', 'Tabs in a column on the left.'), sel('closeSide', 'Close button', { right: 'On the right', left: 'On the left' }), yes('dots', 'Show activity on tabs', 'Orange: the agent needs you. Moving: working. Red: failed.')]],
   ['header', 'Header bar', '', () => ['Buttons', ...Object.entries(HEAD).map(([k, [n]]) => own(n, () => choice({ left: 'Left', right: 'Right', off: 'Hidden' }, (opt('head')[k] || DEF.head[k]), v => put('head', { ...DEF.head, ...opt('head'), [k]: v })))),

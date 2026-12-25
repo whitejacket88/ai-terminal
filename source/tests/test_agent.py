@@ -104,3 +104,14 @@ def test_restore_tabs(qapp, tmp_path, monkeypatch):
     for t in list(w.bridge.tabs.values()): t.close()
     w.close(); w.dispose()
     assert got[-1] == '["one","/usr",2,"prompt"]' and size == 900 and broken
+
+
+def test_size_slider(ui):
+    ui.js("openSettings('look')")
+    width = lambda: ui.js("return innerWidth"); before = width()
+    assert ui.js("return document.querySelector('#setrows .rtext span').textContent") == "Text and icon size"
+    ui.js("const i=document.querySelector('#setrows input[type=range]'); i.value=150; i.onchange()")
+    ui.until(f"Math.abs(innerWidth - {before}/1.5) < 3"); assert ui.win.view.zoomFactor() == 1.5      # fewer, bigger pixels: text and icons alike
+    ui.js("closeSettings()"); assert ui.do("echo big")[2] == "big"
+    assert ui.js("return [document.querySelector('footer').getBoundingClientRect().bottom <= innerHeight + 1, document.body.scrollWidth <= innerWidth]") == [True, True]
+    ui.js("put('zoom',100)"); ui.until(f"innerWidth === {before}")

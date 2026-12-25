@@ -28,7 +28,7 @@ import providers
 from pty_session import PtySession
 
 NAME = "Claude Terminal"
-VERSION = "0.4"
+VERSION = "0.4.1"
 HERE = Path(__file__).resolve().parent
 CONFIG = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "claude-terminal" / "settings.json"
 
