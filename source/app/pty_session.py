@@ -14,6 +14,11 @@ from PyQt6.QtCore import QObject, QSocketNotifier, QTimer, pyqtSignal
 HIGH, LOW = 1_000_000, 200_000   # bytes the page hasn't drawn yet: stop reading above HIGH, go on below LOW
 
 
+# Started with "&", the app inherits "ignore Ctrl+C", and so would every program in it.
+for _s in (signal.SIGINT, signal.SIGQUIT):
+    if signal.getsignal(_s) is signal.SIG_IGN:
+        signal.signal(_s, signal.SIG_DFL)
+
 class PtySession(QObject):
     output = pyqtSignal(bytes)
     exited = pyqtSignal(int)

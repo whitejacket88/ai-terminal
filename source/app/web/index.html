@@ -16,15 +16,20 @@
   <div id="text"></div>
 </section>
 <footer>
-  <select id="model" title="Which AI answers in this tab"></select>
-  <button id="auto" title="When on, a sentence typed at the prompt moves down here. Esc sends it back.">Auto-chat</button>
-  <input id="ask" autocomplete="off" spellcheck="false" placeholder="Ask in plain English. Press # at an empty prompt to get here.">
-  <button id="go">Ask</button>
-  <button id="agent" title="Open the AI's own agent in a new tab, in this folder. It asks before changing things.">Agent</button>
+  <div id="menu" role="listbox" hidden></div>
+  <div id="chips"></div>
+  <div id="line">
+    <button id="mode" title="Command or chat. Click or press Ctrl+I to switch by hand."></button>
+    <div id="edit"><div id="ghost" aria-hidden="true"></div><textarea id="ask" rows="1" autocomplete="off" spellcheck="false" aria-label="Command or question"></textarea></div>
+    <select id="model" title="Which AI answers in this tab"></select>
+    <button id="go">Run</button>
+    <button id="agent" title="Open the AI's own agent in a new tab, in this folder. It asks before changing things.">Agent</button>
+  </div>
 </footer>
 <script src="qrc:///qtwebchannel/qwebchannel.js"></script>
 <script src="vendor/xterm.js"></script>
 <script src="vendor/addon-fit.js"></script>
+<script src="detect.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

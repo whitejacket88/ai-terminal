@@ -8,11 +8,13 @@ Reference copy of Warp: `~/Downloads/warp-master` (read only: don't run or chang
 2. No API keys. Claude and Codex go through their own programs, Ollama through localhost (`source/app/providers.py`).
 3. Nothing an AI suggests runs without the user pressing Enter or approving it. Asking gives the model no tools.
 4. AI answers and terminal output are only ever shown as text, never as HTML: the page can type into the shell.
-5. One step at a time. Each needs a test in `source/tests`, and all tests must pass: `cd source && .venv/bin/pytest tests`.
+5. One step at a time. Each needs a test in `source/tests`, and all tests must pass: `source/tests/all.sh`.
 
-## What we have
-Tabs, a real terminal, command blocks with exit status, Explain/Fix/Copy, sentence detection at the prompt, a conversation
-per tab, Insert with risk warnings, a model per tab (Claude, Codex, Ollama), Agent (Claude Code or Codex in a new tab).
+## Done (version 0.2)
+Steps 1 to 5 below, except where noted: one box for commands and chat, blocks and conversation in one scroll, sentence detection both ways,
+attached blocks and `@file` with a label for what is sent, slash commands, Tab completion, history search and suggestions.
+Still open from those: `/plan` and `/compact`, attaching selected text, a file picker for `@` beyond Tab, a list of real lines the detection got wrong.
+**Next: step 6.** `/classic` keeps the shell's own prompt available.
 
 ## Steps, in order
 **1. One input box for commands and chat.** The biggest difference. Warp has one box at the bottom that switches mode.

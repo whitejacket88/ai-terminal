@@ -3,27 +3,31 @@ const $ = id => document.getElementById(id);
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
 const tabs = new Map();          // id -> tab
 let bridge, cur = null, prefs = {}, found = [];
-const THEME = { background: '#15171c', foreground: '#d9dce3', cursor: '#d97757', selectionBackground: '#3c4658' };
+let THEME = { background: '#15171c', foreground: '#d9dce3', cursor: '#d97757', selectionBackground: '#3c4658' };
 
 // ── tabs ────────────────────────────────────────────────────────────────────────────────────────────────────────
+// A tab is either "box" (blocks and conversation in one scroll, commands typed in the box below) or a plain terminal
+// (agents, shells other than bash, and /classic), where the terminal fills the tab and the shell shows its own prompt.
 function openTab(agent) {
-  const box = el('div', 'term');
-  $('terms').append(box);
+  const box = el('div', 'term'), feed = el('div', 'feed'), live = el('div', 'live idle'), screen = el('div', 'screen');
+  live.append(screen); feed.append(live); box.append(feed); $('terms').append(box);
   const term = new Terminal({ allowProposedApi: true, scrollback: 10000, fontSize: prefs.fontSize || 14, theme: THEME,
     fontFamily: '"JetBrains Mono","Fira Code","DejaVu Sans Mono",monospace', cursorBlink: true });
   const fit = new FitAddon.FitAddon();
-  term.loadAddon(fit); term.open(box); fit.fit();
-  const t = { term, fit, box, agent, blocks: [], state: 'busy', typed: false, line: '', names: new Set(), turns: [], open: false, history: [], model: agent ? agent.key : (cur ? cur.model : prefs.model), title: agent ? agent.provider : 'shell' };
-  bridge.openTab(JSON.stringify({ cols: term.cols, rows: term.rows, from: cur && cur.id, agent }), r => {
+  screen.style.height = Math.max(100, $('terms').clientHeight - 16) + 'px';
+  term.loadAddon(fit); term.open(screen); fit.fit();
+  const t = { term, fit, box, feed, live, screen, agent, blocks: [], state: 'busy', typed: false, line: '', names: new Set(), turns: [], open: false,
+    history: [], attached: new Set(), draft: '', lock: null, place: {}, model: agent ? agent.key : (cur ? cur.model : prefs.model), title: agent ? agent.provider : 'shell' };
+  bridge.openTab(JSON.stringify({ cols: term.cols, rows: term.rows, from: cur && cur.id, agent, classic: !!prefs.classic }), r => {
     r = JSON.parse(r);
     if (r.error) { term.dispose(); box.remove(); return showError(r.error); }
-    t.id = r.id; t.nonce = r.nonce;
+    t.id = r.id; t.nonce = r.nonce; t.inBox = r.box; box.classList.toggle('raw', !r.box);
     tabs.set(t.id, t);
     t.head = el('div', 'tab'); t.label = el('span', '', t.title);
     const x = el('button', '', '×'); x.title = 'Close tab (Ctrl+Shift+W)'; x.onclick = e => { e.stopPropagation(); closeTab(t); };
     t.head.append(t.label, x); t.head.onmousedown = () => show(t); $('tabs').append(t.head);
-    wire(t); show(t); size(t);
-    for (const b of (early.get(t.id) || [])) feed(t, b);
+    wire(t); show(t);
+    for (const b of (early.get(t.id) || [])) feed_(t, b);
     early.delete(t.id);
   });
 }
@@ -36,33 +40,152 @@ function drop(t) {
 const early = new Map();         // output that arrives before openTab has answered
 
 function show(t) {
+  if (cur && cur !== t) cur.draft = $('ask').value;
+  if (cur !== t) $('ask').value = t.draft;
   cur = t;
   for (const o of tabs.values()) { o.box.classList.toggle('on', o === t); o.head.classList.toggle('on', o === t); }
-  size(t); pickModel(t.model); drawAnswer(); t.term.focus();
+  pickModel(t.model); drawAnswer(); refresh(); size(t); focusRight();
 }
-function size(t) { t.fit.fit(); if (t.id) bridge.resize(t.id, t.term.cols, t.term.rows); }
+const fullScreen = t => t.inBox && t.term.buffer.active.type === 'alternate';
+const focusRight = () => { if (cur) cur.inBox && cur.state === 'prompt' ? $('ask').focus() : cur.term.focus(); };
+function size(t) {
+  if (!t.box.classList.contains('on')) return;
+  const end = atEnd(t);
+  t.screen.style.height = t.inBox && !fullScreen(t) ? Math.max(100, t.feed.clientHeight - 16) + 'px' : '';
+  t.fit.fit(); grow(t); if (end) toEnd(t);
+}
+const atEnd = t => t.feed.scrollHeight - t.feed.scrollTop - t.feed.clientHeight < 60;
+const toEnd = t => { t.feed.scrollTop = t.feed.scrollHeight; };
+// The running program's terminal is as tall as what it has printed so far.
+function grow(t) {
+  if (!t.inBox || t.state !== 'busy') return;
+  const b = t.term.buffer.active, cell = t.screen.clientHeight / t.term.rows, used = b.baseY ? t.term.rows : Math.max(t.used || 1, b.cursorY + 1);
+  t.used = used; t.live.style.height = fullScreen(t) ? '' : Math.ceil(used * cell) + 'px';
+}
 function title(t, s) { t.label.textContent = s; t.head.title = s; }
-function feed(t, b64) {
+function feed_(t, b64) {
   const s = atob(b64), a = new Uint8Array(s.length);
   for (let i = 0; i < s.length; i++) a[i] = s.charCodeAt(i);
-  t.term.write(a, () => bridge.ack(t.id, a.length));
+  const end = t.inBox && atEnd(t);
+  t.term.write(a, () => { bridge.ack(t.id, a.length); if (t.inBox) { grow(t); background(t); if (end) toEnd(t); } });
 }
 function wire(t) {
   const { term } = t;
-  term.onData(d => { if (t.state === 'prompt') { if (sentence(t, d)) return; t.typed = d !== '\x03' && d !== '\x0c'; } bridge.write(t.id, d); });
+  term.onData(d => { if (t.state === 'prompt' && !t.inBox) { if (sentence(t, d)) return; t.typed = d !== '\x03' && d !== '\x0c'; } bridge.write(t.id, d); });
   term.onBinary(d => bridge.writeBinary(t.id, d));
   term.onResize(() => bridge.resize(t.id, term.cols, term.rows));
   term.attachCustomKeyEventHandler(e => {
     if (e.type !== 'keydown') return true;
-    if (e.key === '#' && !e.ctrlKey && !e.altKey && t.state === 'prompt' && !t.typed) { e.preventDefault(); $('ask').focus(); return false; }
+    if (e.key === '#' && !e.ctrlKey && !e.altKey && t.state === 'prompt' && !t.inBox && !t.typed) { e.preventDefault(); $('ask').focus(); return false; }
     return !shortcut(e);
   });
-  term.parser.registerOscHandler(133, data => { mark(t, data.split(';')); return true; });
+  term.parser.registerOscHandler(133, data => { const p = data.split(';'); if (p[p.length - 1] === 'k=' + t.nonce) (t.inBox ? boxMark : mark)(t, p); return true; });
+  term.buffer.onBufferChange(() => { t.box.classList.toggle('full', fullScreen(t)); if (t === cur) { refresh(); size(t); focusRight(); } });
+  t.feed.addEventListener('mouseup', () => { if (t.inBox && t.state === 'prompt' && getSelection().isCollapsed) $('ask').focus(); });
 }
 
-// ── blocks: the marks that shell/integration.bash puts around prompts and commands ──────────────────────────────
+// ── box tabs: every finished command becomes a block in the scroll ──────────────────────────────────────────────
+// Marks from shell/integration.bash: B ready for a command, C it starts (on a clean screen), D it ended, Q bash wants more.
+function boxMark(t, p) {
+  const buf = t.term.buffer.active;
+  if (p[0] === 'N') t.names = new Set(atob(p[1]).split('\n'));
+  else if (p[0] === 'B') {
+    t.state = 'prompt'; t.live.classList.add('idle');
+    bridge.place(t.id, r => { t.place = JSON.parse(r); if (t.state === 'prompt') title(t, t.place.cwd.split('/').pop() || '/'); if (t === cur) refresh(); });
+    if (t === cur) { refresh(); if (!$('model').matches(':focus')) $('ask').focus(); }
+  } else if (p[0] === 'C') {
+    if (t.state === 'busy') return;                    // several pasted lines run as one block
+    t.run = addBlock(t, t.sent || ''); t.sent = null; t.state = 'busy'; t.used = 1; t.bg = null;
+    t.feed.append(t.live); t.live.classList.remove('idle'); toEnd(t);
+    title(t, t.run.command.split('\n')[0].slice(0, 60) || t.title);
+    if (t === cur) { refresh(); t.term.focus(); }
+  } else if (p[0] === 'D') {
+    let b = t.run; t.run = null;
+    const y = buf.baseY + buf.cursorY, upTo = y + (buf.cursorX ? 1 : 0);
+    if (!b) {                                          // no C: the shell's first words, or a line bash refused
+      const out = t.sent ? read(t, t.done ? t.done.line : 0, upTo, t.doneX).replace(t.sent, '').trim() : read(t, 0, upTo);
+      if (t.sent) { b = addBlock(t, t.sent); b.pre.textContent = out; } else if (!t.done && out) { b = addBlock(t, ''); b.pre.append(...paint(t, upTo)); }
+      t.sent = null;
+    } else b.pre.append(...paint(t, upTo));
+    t.venv = (p[2] || '').slice(2); t.done = t.term.registerMarker(0); t.doneX = buf.cursorX; t.bg = null; t.cancelled = false; t.state = 'between';
+    if (b) endBlock(t, b, Number(p[1]));
+  } else if (p[0] === 'Q' && t.sent) {                 // an open quote or bracket: nothing has run, give the text back
+    const text = t.sent; t.sent = null; t.cancelled = true; bridge.write(t.id, '\x03');
+    t.draft = text; t.lock = 'cmd'; if (t === cur) { $('ask').value = text; }
+    note(t, 'That command isn’t finished: a quote or bracket is still open.');
+  }
+}
+function addBlock(t, command) {
+  const b = { command, el: el('div', 'block running'), pre: el('pre', 'out'), at: Date.now() };
+  const head = el('div', 'head');
+  b.where = el('div', 'where', [t.venv, t.place.short, t.place.branch].filter(Boolean).join('  ·  '));
+  b.info = el('span', 'info'); b.acts = el('span', 'acts2');
+  head.append(el('pre', 'command', command), b.info, b.acts);
+  if (command) b.el.append(b.where, head);
+  b.el.append(b.pre); t.feed.append(b.el, t.live);
+  while (t.feed.children.length > 400) t.feed.firstChild.remove();
+  return b;
+}
+function endBlock(t, b, code) {
+  if (/^(clear|reset)$/.test(b.command.trim())) return clearFeed(t);
+  b.exit = code; b.bad = code !== 0 && code !== 130;
+  const secs = (Date.now() - b.at) / 1000;
+  b.el.classList.remove('running'); b.el.classList.toggle('bad', b.bad);
+  b.info.textContent = [b.bad ? 'exit ' + code : '', secs >= 1 ? (secs < 60 ? secs.toFixed(1) + ' s' : Math.floor(secs / 60) + ' min ' + Math.round(secs % 60) + ' s') : ''].filter(Boolean).join(' · ');
+  const btn = (text, tip, fn) => { const x = el('button', '', text); x.title = tip; x.onclick = () => fn(x); b.acts.append(x); };
+  if (b.bad) {
+    btn('Explain', 'Sends this command and its output to the AI', () => about(t, b, 'Explain why this failed.'));
+    btn('Fix', 'Sends this command and its output to the AI', () => about(t, b, 'Fix this: give the corrected command.'));
+  }
+  b.pick = on => { on ? t.attached.add(b) : t.attached.delete(b); b.el.classList.toggle('picked', on); refresh(); };
+  btn('Attach', 'Send this command and its output with your next question', () => { b.pick(!t.attached.has(b)); $('ask').focus(); });
+  btn('Again', 'Puts the command back in the box', () => fill(b.command, 'cmd'));
+  btn('Copy', 'Copy the output', () => bridge.copy(b.pre.textContent));
+  t.blocks.push(b); if (t.blocks.length > 400) t.blocks.shift();
+}
+function clearFeed(t) { for (const c of [...t.feed.children]) if (c !== t.live) c.remove(); t.blocks = []; t.attached.clear(); if (t === cur) refresh(); }
+// Something in the background printed while the shell was waiting: show it instead of losing it.
+function background(t) {
+  if (t.state !== 'prompt' || t.sent || t.cancelled || !t.done || t.done.isDisposed) return;
+  const buf = t.term.buffer.active, text = read(t, t.done.line, buf.baseY + buf.cursorY + (buf.cursorX ? 1 : 0), t.doneX);
+  if (!text) return;
+  if (!t.bg) { t.bg = el('pre', 'out note'); t.feed.append(t.bg, t.live); }
+  t.bg.textContent = text;
+}
+function note(t, text) { if (t.inBox) { t.feed.append(el('p', 'note', text), t.live); toEnd(t); } else showError(text); }
+
+const PAL = ['#2a2e37', '#e5646b', '#5fb37c', '#d9a860', '#6ca0dc', '#b98cd9', '#5bb5b8', '#c5c9d3', '#6d7484', '#f08a8f', '#83cf9c', '#eec585', '#93bdee', '#d0abea', '#82d2d4', '#f3f5f9'];
+const color = n => n < 16 ? PAL[n] : n > 231 ? `rgb(${Array(3).fill((n - 232) * 10 + 8)})` : `rgb(${[36, 6, 1].map(d => Math.floor((n - 16) / d) % 6).map(v => v && v * 40 + 55)})`;
+const rgb = n => '#' + n.toString(16).padStart(6, '0');
+// The terminal's first `upTo` lines as text with its colours. Wrapped lines are joined, so they follow the window's width.
+function paint(t, upTo) {
+  const buf = t.term.buffer.normal, cell = buf.getNullCell(), out = []; let run = '', css = '';
+  const flush = () => { if (run) { if (css) { const s = el('span', '', run); s.style.cssText = css; out.push(s); } else out.push(document.createTextNode(run)); run = ''; } };
+  while (upTo > 0 && !(buf.getLine(upTo - 1) || { translateToString: () => '' }).translateToString(true).trim()) upTo--;
+  for (let y = 0; y < upTo; y++) {
+    const line = buf.getLine(y); if (!line) break;
+    const next = buf.getLine(y + 1), wraps = next && next.isWrapped; let end = line.length;
+    if (!wraps) while (end > 0 && line.getCell(end - 1, cell) && !cell.getChars().trim() && cell.isBgDefault() && !cell.isInverse()) end--;
+    for (let x = 0; x < end; x++) {
+      line.getCell(x, cell); if (!cell.getWidth()) continue;          // second half of a wide character
+      let c = '';
+      if (!cell.isAttributeDefault()) {
+        let fg = cell.isFgDefault() ? '' : cell.isFgRGB() ? rgb(cell.getFgColor()) : color(cell.getFgColor());
+        let bg = cell.isBgDefault() ? '' : cell.isBgRGB() ? rgb(cell.getBgColor()) : color(cell.getBgColor());
+        if (cell.isInverse()) [fg, bg] = [bg || THEME.background, fg || THEME.foreground];
+        c = (fg && `color:${fg};`) + (bg && `background:${bg};`) + (cell.isBold() ? 'font-weight:700;' : '') + (cell.isDim() ? 'opacity:.65;' : '')
+          + (cell.isItalic() ? 'font-style:italic;' : '') + (cell.isUnderline() ? 'text-decoration:underline;' : '');
+      }
+      if (c !== css) { flush(); css = c; }
+      run += cell.getChars() || ' ';
+    }
+    if (!wraps && y < upTo - 1) run += '\n';
+  }
+  flush(); return out;
+}
+
+// ── plain tabs: marks around the shell's own prompt ─────────────────────────────────────────────────────────────
 function mark(t, p) {
-  if (p[p.length - 1] !== 'k=' + t.nonce) return;
   const buf = t.term.buffer.active, here = () => t.term.registerMarker(0);
   if (p[0] === 'N') t.names = new Set(atob(p[1]).split('\n'));
   else if (p[0] === 'A') t.at = here();
@@ -92,7 +215,7 @@ function read(t, from, to, x = 0) {
   }
   return out.trim();
 }
-const outputOf = (t, b) => read(t, Math.max(0, b.from.line), b.to.line + (b.lastX ? 1 : 0));
+const outputOf = (t, b) => b.pre ? b.pre.textContent : read(t, Math.max(0, b.from.line), b.to.line + (b.lastX ? 1 : 0));
 function decorate(t, b) {
   if (!b.at || b.at.isDisposed) return;
   const bad = b.exit !== 0 && b.exit !== 130;       // 130: you pressed Ctrl+C
@@ -111,25 +234,10 @@ function decorate(t, b) {
     btn('Copy', 'Copy the output', () => bridge.copy(outputOf(t, b)));
   });
 }
-function about(t, b, question) { ask(question, { command: b.command, output: outputOf(t, b), exit: b.exit }); }
+const packed = (t, b) => ({ command: b.command, output: outputOf(t, b), exit: b.exit });
+function about(t, b, question) { b.asked = true; ask(question, { blocks: [packed(t, b)] }); refresh(); }
 
 // ── sentence or command? Typing a sentence at the prompt moves it down into the conversation ──────────────────────
-let programs = new Set();
-const PROSE = new Set(('a an the this that these those my your me i im you we it its is are was were be do does did can could would should will have has '
-  + 'how what whats why when where which who whos there than then with without from into about to of for on in and or but not dont all every some any please').split(' '));
-const OPENERS = new Set('how what whats why when where which who whos can could would should is are do does did please hello hi hey thanks tell explain show help i im my the give write create'.split(' '));
-const QUOTES_PROSE = new Set('for while until if case select function time echo printf git grep egrep rg sed awk notify-send espeak espeak-ng say man apropos claude codex ollama'.split(' '));
-const plain = w => w.toLowerCase().replace(/['’]/g, '').replace(/[?.,!:]+$/, '');
-function isSentence(t, line, enter) {
-  if (/[|&;<>$`\\=*~{}()[\]"#]|(^|\s)(-|\.{0,2}\/)/.test(line.replace(/\?+$/, ''))) return false;    // looks like shell
-  const words = line.trim().split(/\s+/).map(plain), first = line.trim().split(/\s+/)[0];
-  const known = programs.has(first) || t.names.has(first), prose = words.slice(1).filter(w => PROSE.has(w)).length;
-  if (known) return !QUOTES_PROSE.has(first) && words.length >= 3 && prose >= 2;
-  if (!/^[a-z]+$/.test(words[0])) return false;
-  const opens = OPENERS.has(words[0]);
-  if (enter && opens) return true;                          // "hello", "why is it slow?"
-  return words.length >= 3 && (prose >= 1 || opens);
-}
 // Keeps track of what has been typed on this line; anything but plain typing (Tab, arrows, a paste) makes it unknown.
 function sentence(t, d) {
   if (prefs.autoChat === false || t.line === null) { if (d === '\x03' || d === '\x15') t.line = ''; return false; }
@@ -164,7 +272,8 @@ function ask(question, context = {}) {
   t.answer = { who: m, question, text: '', error: '', busy: true };
   t.turns.push(t.answer); if (t.turns.length > 50) t.turns.shift();
   t.open = true; t.moved = false;
-  t.ask = -1; drawAnswer();
+  if (t.inBox) { t.answer.el = el('div', 'turnbox'); t.feed.append(t.answer.el); if (t.state !== 'busy') t.feed.append(t.live); toEnd(t); }
+  t.ask = -1; if (t.inBox) drawInFeed(t, t.answer); drawAnswer(); refresh();
   bridge.cwd(t.id, cwd => bridge.ask(JSON.stringify({ ...m, question, history, context: { ...context, cwd } }), id => {
     t.ask = id;
     if (t.stopSoon) { t.stopSoon = false; bridge.stopAsk(id); }
@@ -186,17 +295,18 @@ function onAi(id, kind, text) {
     else if (!a.text && !a.error) a.error = 'The model gave no answer.';
     if (a.text) t.history.push({ role: 'assistant', text: a.text }); else t.history.pop();
   }
+  if (t.inBox) drawInFeed(t, a);
   if (t === cur) drawAnswer();
 }
+function drawInFeed(t, a) { const end = atEnd(t); a.el.replaceChildren(drawTurn(a)); if (end) toEnd(t); if (t === cur) refreshInsert(); }
 function split(text) {           // plain text and ``` blocks; an unfinished block counts as one while it streams
   return text.replace(/<think>[\s\S]*?(<\/think>|$)/g, '').split(/^```/m).map((s, i) => i % 2 ? { code: s.replace(/^[^\n]*\n?/, '').trimEnd() } : { text: s.trim() }).filter(p => p.code || p.text);
 }
 const RISKY = [[/\brm\s+(-\w*\s+)*-\w*[rf]/, 'deletes files'], [/\b(mkfs|wipefs|fdisk|parted)\b|\bdd\b.*\bof=/, 'can erase a disk'], [/(curl|wget)[^\n|]*\|\s*(sudo\s+)?(ba|z)?sh/, 'runs a script from the internet'],
   [/\bfind\b.*-delete|\bshred\b|\btruncate\b/, 'deletes files'], [/\bgit\s+(reset\s+--hard|clean\s+-\w*f|push\s+.*(-f\b|--force))/, 'discards work in git'], [/\bsudo\b/, 'runs as administrator']];
 function drawAnswer() {
-  const t = cur, a = t && t.answer, box = $('text'), open = !!(t && t.open && t.turns.length);
-  $('answer').hidden = !open; $('go').textContent = a && a.busy ? 'Stop' : 'Ask';
-  $('ask').placeholder = open ? 'Reply. Esc goes back to the terminal.' : 'Ask here, or just type a sentence at the prompt.';
+  const t = cur, a = t && t.answer, box = $('text'), open = !!(t && !t.inBox && t.open && t.turns.length);
+  $('answer').hidden = !open;
   if (open) {
     const down = box.scrollHeight - box.scrollTop - box.clientHeight < 40 || t.turns.length !== t.drawn;
     t.drawn = t.turns.length;
@@ -204,7 +314,7 @@ function drawAnswer() {
     if (down) box.scrollTop = box.scrollHeight;
     refreshInsert();
   }
-  requestAnimationFrame(() => { if (cur) size(cur); });
+  refresh(); requestAnimationFrame(() => { if (cur) size(cur); });
 }
 function drawTurn(a) {
   const turn = el('div', 'turn');
@@ -226,10 +336,11 @@ function drawTurn(a) {
 }
 function canInsert(t, code) { return t.state === 'prompt' && !t.agent && (t.term.modes.bracketedPasteMode || !code.includes('\n')); }
 function refreshInsert() {
-  for (const b of document.querySelectorAll('[data-insert]')) b.disabled = !cur || cur.state !== 'prompt';
+  for (const b of document.querySelectorAll('[data-insert]')) b.disabled = !cur || !cur.inBox && cur.state !== 'prompt';
 }
 // Types a suggestion at the prompt, never Enter: control characters are removed, and several lines only go in as one paste.
 function insert(code) {
+  if (cur.inBox) return fill(code, 'cmd');
   const t = cur, safe = code.replace(/\r\n?/g, '\n').replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, '').trim();
   if (!canInsert(t, safe)) return showError(t.state === 'prompt' ? 'This shell can’t take several lines safely. Use Copy.' : 'Wait until the running command is done.');
   if (t.typed) bridge.write(t.id, '\x05\x15');         // clear what was typed there
@@ -239,6 +350,7 @@ function insert(code) {
 }
 function showError(text) {
   if (!cur) return alert(text);
+  if (cur.inBox) return note(cur, text);
   if (cur.answer && !cur.answer.busy) cur.answer.error = text;
   else if (!cur.answer) cur.turns.push(cur.answer = { who: { provider: 'Claude Terminal', model: '' }, question: '', text: '', error: text, busy: false });
   cur.open = true; drawAnswer();
@@ -269,6 +381,8 @@ $('model').onchange = () => {
 };
 const save = () => bridge.saveSettings(JSON.stringify(prefs));
 
+['black','red','green','yellow','blue','magenta','cyan','white'].forEach((n, i) => { THEME[n] = PAL[i]; THEME['bright' + n[0].toUpperCase() + n.slice(1)] = PAL[i + 8]; });
+
 // ── keys and buttons ────────────────────────────────────────────────────────────────────────────────────────────
 function shortcut(e) {
   if (!e.ctrlKey || e.altKey) return false;
@@ -280,31 +394,182 @@ function shortcut(e) {
   else if (k === '-' ) f = () => zoom(-1);
   else if (k === '0') f = () => zoom(0);
   else if (e.shiftKey) f = { t: () => openTab(), w: () => cur && closeTab(cur), a: () => $('ask').focus(),
-    c: () => cur && cur.term.hasSelection() && bridge.copy(cur.term.getSelection()), v: () => bridge.paste(s => s && cur && cur.term.paste(s)) }[k];
+    c: () => { const s = cur && cur.term.hasSelection() ? cur.term.getSelection() : getSelection().toString() || box.value.slice(box.selectionStart, box.selectionEnd); if (s) bridge.copy(s); },
+    v: () => bridge.paste(s => { if (!s || !cur) return; if (document.activeElement === box) { box.setRangeText(s, box.selectionStart, box.selectionEnd, 'end'); refresh(); } else cur.term.paste(s); }) }[k];
   if (!f) return false;
   e.preventDefault(); e.stopPropagation(); f(); return true;
 }
-document.addEventListener('keydown', e => { if (!e.target.closest('.term')) shortcut(e); });
+document.addEventListener('keydown', e => {
+  if (e.target.closest('.screen')) return;
+  if (shortcut(e)) return;
+  if (cur && cur.inBox && e.target === document.body && e.key.length === 1 && !e.ctrlKey && !e.altKey) $('ask').focus();   // typing always lands in the box
+});
 $('new').onclick = () => openTab();
-$('go').onclick = () => { if (cur && cur.ask) return stop(); submit(); };
-function submit() { const q = $('ask').value.trim(); if (q && !(cur && cur.ask)) { $('ask').value = ''; ask(q); } }
-$('ask').onkeydown = e => {
-  if (e.key === 'Enter') {
-    if ($('ask').value.trim()) return submit();
-    const b = document.querySelector('.turn:last-child [data-insert]'); if (b && !b.disabled) b.click();   // empty box + Enter: take the suggestion
-  } else if (e.key === 'Escape') backToPrompt();
-  else if (e.key === '#' && !$('ask').value && cur) { e.preventDefault(); cur.typed = true; bridge.write(cur.id, '#'); cur.term.focus(); }
+
+// ── the box ─────────────────────────────────────────────────────────────────────────────────────────────────────
+const box = $('ask');
+let menu = null, past = null, cmds = [];
+const SLASH = { new: 'Start a new conversation', clear: 'Clear the screen', model: 'Switch model: /model sonnet', agent: 'Hand a job to the agent: /agent fix the tests',
+  autochat: 'Turn sentence detection on or off',
+  classic: 'Turn the shell’s own prompt on or off for new tabs', help: 'What you can do here' };
+const slashOf = v => { const m = /^\/([a-z]+)(?:\s+([\s\S]*))?$/.exec(v.trim()); return m && m[1] in SLASH ? { name: m[1], rest: (m[2] || '').trim() } : null; };
+function modeOf(t, v) {
+  if (!t || !t.inBox) return 'chat';
+  const s = v.trim();
+  if (slashOf(s)) return 'slash';
+  if (s[0] === '!') return 'cmd';
+  if (s[0] === '#') return 'chat';
+  if (t.lock) return t.lock;
+  if (!s) return 'cmd';
+  const last = t.live.previousElementSibling;
+  return prefs.autoChat !== false && isSentence(t, s, true, !!(last && last.classList.contains('turnbox'))) ? 'chat' : 'cmd';
+}
+// What goes with the next question: the blocks you attached, and the last command if it failed and you haven't asked about it.
+function going(t) {
+  const list = [...t.attached], last = t.blocks[t.blocks.length - 1];
+  if (last && last.bad && !last.asked && !list.includes(last)) list.push(last);
+  return list;
+}
+function refresh() {
+  const t = cur; if (!t) return;
+  const v = box.value, mode = modeOf(t, v), full = fullScreen(t), files = mode === 'chat' ? filesIn(v) : [];
+  document.querySelector('footer').hidden = full;
+  $('mode').textContent = { cmd: 'Command', chat: 'Chat', slash: 'Slash' }[mode]; $('mode').className = 'm-' + mode + (t.lock ? ' locked' : ''); $('mode').hidden = !t.inBox;
+  $('go').textContent = t.ask ? 'Stop' : mode === 'chat' ? 'Ask' : 'Run';
+  box.placeholder = !t.inBox ? (t.open && t.turns.length ? 'Reply. Esc goes back to the terminal.' : 'Ask here, or just type a sentence at the prompt.')
+    : t.state === 'busy' ? 'A command is running. You can still ask a question.' : 'Type a command, or ask in plain English';
+  const chips = [];
+  if (t.inBox) {
+    for (const [cls, text] of [['venv', t.venv], ['cwd', t.place.short], ['branch', t.place.branch]]) if (text) chips.push(el('span', 'chip ' + cls, text));
+    const list = mode === 'chat' ? going(t) : [...t.attached];
+    for (const b of list) {
+      const c = el('button', 'chip send', 'sends: ' + b.command.split('\n')[0].slice(0, 40) + '  ×'); c.title = 'Goes with your question. Click to leave it out.';
+      c.onclick = () => { b.asked = true; b.pick(false); box.focus(); }; chips.push(c);
+    }
+    for (const f of files) chips.push(el('span', 'chip send', 'sends: ' + f));
+  }
+  $('chips').replaceChildren(...chips); $('chips').hidden = !chips.length;
+  box.style.height = 'auto'; box.style.height = Math.min(box.scrollHeight, 190) + 'px';
+  const hint = t.inBox && mode === 'cmd' && !menu && v.length > 1 && !v.includes('\n') && box.selectionStart === v.length ? [...cmds].reverse().find(c => c.startsWith(v) && c !== v && !c.includes('\n')) : null;
+  t.hint = hint || ''; $('ghost').replaceChildren(el('span', 'typed', v), hint ? hint.slice(v.length) : '');
+}
+const filesIn = v => [...v.matchAll(/(?:^|\s)@((?:\\.|[^\s\\])+)/g)].map(m => m[1].replace(/\\(.)/g, '$1'));
+function fill(text, lock = null) { if (!cur) return; box.value = text; cur.lock = lock; past = null; closeMenu(); refresh(); box.focus(); box.setSelectionRange(text.length, text.length); }
+const cleaned = s => s.replace(/\r\n?/g, '\n').replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, '');
+
+function runCommand(t, text) {
+  text = cleaned(text).trim(); if (!text) return true;
+  if (t.state !== 'prompt' || t.sent) { note(t, 'Wait until the running command is done, or stop it with Ctrl+C.'); return false; }
+  if (text.includes('\n') && !t.term.modes.bracketedPasteMode) { note(t, 'This shell can’t take several lines at once.'); return false; }
+  t.sent = text; t.bg = null; remember(text);
+  bridge.write(t.id, (t.term.modes.bracketedPasteMode ? '\x1b[200~' + text + '\x1b[201~' : text) + '\r');
+  return true;
+}
+const remember = text => { cmds = cmds.filter(c => c !== text); cmds.push(text); };
+function submit() {
+  const t = cur, v = box.value; if (!t) return;
+  const mode = modeOf(t, v), s = v.trim();
+  if (!s) { const b = [...t.feed.querySelectorAll('.turnbox:nth-last-child(2) [data-insert]')][0] || document.querySelector('#text .turn:last-child [data-insert]'); if (b && !b.disabled) b.click(); return; }
+  if (mode === 'slash') { const c = slashOf(s); fill(''); return slash(t, c.name, c.rest); }
+  if (mode === 'cmd') { if (runCommand(t, s[0] === '!' ? s.slice(1) : v)) fill(''); return; }
+  if (t.ask) return;
+  const q = t.inBox ? s.replace(/^#\s*/, '') : s; if (!q) return;
+  const list = t.inBox ? going(t) : [], ctx = { blocks: list.map(b => packed(t, b)), files: filesIn(q) };
+  for (const b of list) { b.asked = true; b.pick(false); }
+  fill(''); ask(q, ctx);
+}
+function slash(t, name, rest) {
+  if (name === 'clear') clearFeed(t);
+  else if (name === 'new') { stop(); t.history = []; t.turns = []; t.answer = t.ask ? t.answer : null; note(t, 'New conversation. Earlier questions are forgotten.'); }
+  else if (name === 'agent') startAgent(rest);
+  else if (name === 'autochat') { prefs.autoChat = prefs.autoChat === false; save(); note(t, prefs.autoChat ? 'Sentences are treated as chat.' : 'Everything is a command, unless you press Ctrl+I or start with #.'); }
+  else if (name === 'classic') { prefs.classic = !prefs.classic; save(); note(t, prefs.classic ? 'New tabs use the shell’s own prompt.' : 'New tabs use this box.'); }
+  else if (name === 'help') note(t, Object.entries(SLASH).map(([k, d]) => `/${k}   ${d}`).join('\n') + '\n\n!  always a command      #  always chat      @file  send a file with your question\nTab  complete      →  take the grey suggestion      ↑ ↓  earlier commands      Ctrl+R  search them\nCtrl+I  switch Command/Chat      Shift+Enter  new line      Ctrl+C  stop or clear');
+  else if (name === 'model') {
+    const all = [...$('model').options].filter(o => !o.disabled && o.value && o.value[0] !== '+').map(o => o.value), hit = all.find(k => k === rest || k.split(':').slice(1).join(':') === rest) || all.find(k => rest && k.includes(rest));
+    if (hit) { cur.model = prefs.model = hit; save(); pickModel(hit); note(t, 'Now using ' + hit); } else note(t, 'Models: ' + all.join(', '));
+  }
+}
+function startAgent(prompt) { const m = modelOf(cur && cur.model); if (!m || m.provider === 'ollama') return showError('Agent mode needs Claude or Codex.'); openTab({ ...m, prompt }); }
+
+// the pop-up list: Tab completion, slash commands, history search
+function openMenu(items, pick, kind, at = 0) { menu = items.length ? { items, pick, kind, at } : null; drawMenu(); }
+function closeMenu() { if (menu) { menu = null; drawMenu(); } }
+function drawMenu() {
+  const m = $('menu'); m.hidden = !menu; if (!menu) return m.replaceChildren();
+  m.replaceChildren(...menu.items.map((it, i) => {
+    const r = el('div', i === menu.at ? 'on' : ''); r.setAttribute('role', 'option'); r.append(el('span', '', it.text)); if (it.hint) r.append(el('small', '', it.hint));
+    r.onmousedown = e => { e.preventDefault(); menu.at = i; choose(); }; return r;
+  }));
+  m.children[menu.at].scrollIntoView({ block: 'nearest' });
+}
+function choose() { const m = menu; closeMenu(); m.pick(m.items[m.at].text); }
+function slashMenu() {
+  const m = /^\/([a-z]*)$/.exec(box.value); if (!cur || !cur.inBox || !m) { if (menu && menu.kind === 'slash') closeMenu(); return; }
+  openMenu(Object.entries(SLASH).filter(([k]) => k.startsWith(m[1])).map(([k, hint]) => ({ text: '/' + k, hint })), s => fill(s + ' '), 'slash');
+}
+function searchHistory() {
+  const q = box.value.toLowerCase(), hits = [...cmds].reverse().filter(c => c.toLowerCase().includes(q)).slice(0, 100);
+  openMenu(hits.map(text => ({ text })), s => fill(s, 'cmd'), 'history');
+}
+function tab() {
+  const upTo = box.value.slice(0, box.selectionStart);
+  if (upTo.trim()) bridge.complete(cur.id, upTo, JSON.stringify([...programs, ...cur.names]));
+}
+function onCompleted(id, line, found) {
+  if (!cur || cur.id !== id || box.value.slice(0, box.selectionStart) !== line) return;       // you typed on: too late
+  const { start, items } = JSON.parse(found), word = line.slice(start);
+  if (!items.length) return;
+  const put = (s, last) => { const add = last && !/[\/=]$/.test(s) ? ' ' : ''; box.setRangeText(s + add, start, box.selectionStart, 'end'); refresh(); };
+  if (items.length === 1) return put(items[0], true);
+  let same = items[0]; for (const x of items) while (!x.startsWith(same)) same = same.slice(0, -1);
+  if (same.length > word.length) put(same, false);
+  openMenu(items.map(text => ({ text })), s => put(s, true), 'tab');
+}
+function older(d) {                                          // Up and Down: earlier commands that start with what you typed
+  if (!past) past = { typed: box.value, list: cmds.filter(c => c.startsWith(box.value)), i: null };
+  const n = past.list.length, i = (past.i === null ? n : past.i) + d;
+  if (i < 0 || i > n) return;
+  past.i = i; const keep = past; box.value = i === n ? past.typed : past.list[i]; cur.lock = i === n ? null : 'cmd';
+  refresh(); past = keep; box.setSelectionRange(box.value.length, box.value.length);
+}
+function switchMode() { if (!cur || !cur.inBox) return; cur.lock = modeOf(cur, box.value) === 'chat' ? 'cmd' : 'chat'; refresh(); box.focus(); }
+box.oninput = () => { past = null; if (cur && !box.value) cur.lock = null; if (menu && menu.kind === 'tab') closeMenu(); slashMenu(); if (menu && menu.kind === 'history') searchHistory(); refresh(); };
+box.onkeyup = box.onclick = () => refresh();
+box.onkeydown = e => {
+  const t = cur; if (!t || e.isComposing) return;
+  const stopIt = () => { e.preventDefault(); e.stopPropagation(); }, none = box.selectionStart === box.selectionEnd, k = e.key;
+  if (menu) {
+    if (k === 'ArrowDown' || k === 'ArrowUp' || k === 'Tab') { stopIt(); const n = menu.items.length; if (k === 'Tab' && n === 1) return choose(); menu.at = (menu.at + (k === 'ArrowUp' || k === 'Tab' && e.shiftKey ? n - 1 : 1)) % n; return drawMenu(); }
+    if (k === 'Enter') { stopIt(); return choose(); }
+    if (k === 'Escape') { stopIt(); return closeMenu(); }
+  }
+  if (k === 'Enter' && !e.shiftKey) { stopIt(); submit(); }
+  else if (k === 'Escape') { stopIt(); if (t.inBox) { t.lock = null; refresh(); if (t.state === 'busy') t.term.focus(); } else backToPrompt(); }
+  else if (!t.inBox) { if (k === '#' && !box.value) { stopIt(); t.typed = true; bridge.write(t.id, '#'); t.term.focus(); } }
+  else if (k === 'Tab') { stopIt(); tab(); }
+  else if (k === 'ArrowRight' && t.hint && box.selectionStart === box.value.length) { stopIt(); box.value = t.hint; refresh(); }
+  else if (k === 'ArrowUp' && none && !box.value.slice(0, box.selectionStart).includes('\n')) { stopIt(); older(-1); }
+  else if (k === 'ArrowDown' && none && past) { stopIt(); older(1); }
+  else if (e.ctrlKey && !e.shiftKey && !e.altKey) {
+    if (k === 'c' && none) { stopIt(); if (t.state === 'busy') bridge.write(t.id, '\x03'); else fill(''); }
+    else if (k === 'd' && !box.value && t.state === 'prompt') { stopIt(); bridge.write(t.id, '\x04'); }
+    else if (k === 'l') { stopIt(); clearFeed(t); }
+    else if (k === 'r') { stopIt(); searchHistory(); }
+    else if (k === 'i') { stopIt(); switchMode(); }
+    else if (k === 'u') { stopIt(); fill(''); }
+  }
 };
-$('agent').onclick = () => { const m = modelOf(cur && cur.model); if (!m) return; const prompt = $('ask').value.trim(); $('ask').value = ''; openTab({ ...m, prompt }); };
+$('mode').onclick = switchMode;
+$('go').onclick = () => { if (cur && cur.ask) return stop(); submit(); };
+$('agent').onclick = () => { const p = box.value.trim(); fill(''); startAgent(p); };
 $('hide').onclick = () => { stop(); if (cur) { cur.open = false; drawAnswer(); cur.term.focus(); } };
 $('forget').onclick = () => { stop(); if (cur) { cur.history.length = 0; cur.turns = []; cur.answer = null; } $('hide').onclick(); };
-$('auto').onclick = () => { prefs.autoChat = prefs.autoChat === false; save(); drawAuto(); if (cur) cur.term.focus(); };
-const drawAuto = () => $('auto').setAttribute('aria-pressed', prefs.autoChat !== false);
 window.addEventListener('resize', () => cur && size(cur));
 
 new QWebChannel(qt.webChannelTransport, ch => {
   bridge = ch.objects.bridge;
-  bridge.output.connect((id, b) => { const t = tabs.get(id); if (t) feed(t, b); else { if (!early.has(id)) early.set(id, []); early.get(id).push(b); } });
+  bridge.output.connect((id, b) => { const t = tabs.get(id); if (t) feed_(t, b); else { if (!early.has(id)) early.set(id, []); early.get(id).push(b); } });
   bridge.exited.connect((id, code) => {
     const t = tabs.get(id); if (!t) return;
     if (t.ask) { const c = cur; cur = t; stop(); cur = c; }
@@ -313,6 +578,7 @@ new QWebChannel(qt.webChannelTransport, ch => {
     drop(t);
   });
   bridge.ai.connect(onAi);
+  bridge.completed.connect(onCompleted);
   bridge.models.connect(s => { found = JSON.parse(s); pickModel(cur && cur.model); });
-  bridge.settings(s => { prefs = JSON.parse(s); drawAuto(); bridge.commands(c => programs = new Set(JSON.parse(c))); openTab(); bridge.findModels(); pickModel(); });
+  bridge.settings(s => { prefs = JSON.parse(s); bridge.history(h => cmds = JSON.parse(h)); bridge.commands(c => programs = new Set(JSON.parse(c))); openTab(); bridge.findModels(); pickModel(); });
 });

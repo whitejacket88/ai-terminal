@@ -16,6 +16,7 @@ import threading
 import urllib.error
 import urllib.request
 from collections.abc import Callable
+from pathlib import Path
 
 OLLAMA = "http://127.0.0.1:11434"
 CLAUDE_MODELS = ["default", "opus", "sonnet", "haiku", "fable"]
@@ -37,6 +38,21 @@ _SECRETS = [
 ]
 
 
+class AskError(Exception):
+    pass
+
+
+def read_file(f: Path) -> str:
+    try:
+        with f.open("rb") as h:
+            data = h.read(60_001)
+    except OSError as e:
+        raise AskError(f"Couldn't read {f}: {e.strerror}") from None
+    if b"\0" in data:
+        raise AskError(f"{f.name} isn't a text file.")
+    return data[:60_000].decode("utf-8", "replace") + ("\n[... the rest is left out ...]" if len(data) > 60_000 else "")
+
+
 def redact(text: str) -> str:
     """Takes out secrets of well-known shapes. A safety net, not a guarantee."""
     for pat, rep in _SECRETS:
@@ -53,18 +69,18 @@ def clean_env() -> dict:
 
 def build_prompt(history: list[dict], question: str, context: dict) -> str:
     parts = [f"Folder: {context.get('cwd', '')}\nShell: bash on Linux"]
-    if context.get("command"):
-        out = context.get("output", "")
+    for b in context.get("blocks", [])[-6:]:
+        out = b.get("output", "")
         out = out if len(out) <= 12000 else out[:3000] + "\n[... middle left out ...]\n" + out[-9000:]
-        parts.append(f"<terminal>\n$ {redact(context['command'])}\n{redact(out)}\n[exit code {context.get('exit')}]\n</terminal>")
+        parts.append(f"<terminal>\n$ {redact(b['command'])}\n{redact(out)}\n[exit code {b.get('exit')}]\n</terminal>")
+    for name in context.get("files", [])[:6]:
+        f = Path(context.get("cwd") or "/", os.path.expanduser(name))
+        if f.is_file():     # not a file: it was just a word that starts with @
+            parts.append(f'<terminal file="{name}">\n{redact(read_file(f))}\n</terminal>')
     for h in history[-8:]:
         parts.append(("Earlier question: " if h["role"] == "user" else "Your earlier answer: ") + h["text"][:4000])
     parts.append("Question: " + question)
     return "\n\n".join(parts)
-
-
-class AskError(Exception):
-    pass
 
 
 class Ask:
