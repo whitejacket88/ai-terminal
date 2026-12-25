@@ -75,15 +75,22 @@ function size(t) {
 const room = t => t.pane.clientHeight - (t === cur ? document.querySelector('footer').offsetHeight + ($('answer').offsetHeight || 0) : t.still.offsetHeight);
 function layout(t = cur) {
   if (!t || setOpen || !t.box.classList.contains('on')) return;
-  const flows = t.inBox && !fullScreen(t) && opt('inputAt') === 'flow', end = atEnd(t);
+  const flows = t.inBox && !fullScreen(t) && opt('inputAt') !== 'bottom', end = atEnd(t);
   t.wrap.style.flex = flows ? '0 0 ' + Math.min(room(t), t.feed.offsetHeight + 1) + 'px' : '1 1 0';
   if (t !== cur) { if (end) toEnd(t); return; }
   $('hints').hidden = !flows; $('hints').classList.toggle('show', opt('hints') && flows && !t.blocks.length && !t.turns.length && t.state !== 'busy');
   if (end) toEnd(t);
-  $('jump').hidden = !(t.inBox && opt('jump') && !fullScreen(t) && !atEnd(t));
+  drawJump(t);
 }
-const atEnd = t => t.scroll.scrollHeight - t.scroll.scrollTop - t.scroll.clientHeight < 60;
-const toEnd = t => { t.scroll.scrollTop = t.scroll.scrollHeight; };
+// Where the scroll sits when you follow what's new. With the input at the top the newest thing is the top one: show it, down to its last line.
+function endOf(t) {
+  const s = t.scroll, most = s.scrollHeight - s.clientHeight; if (!t.inBox || fullScreen(t) || opt('inputAt') !== 'top') return most;
+  let n = t.pending ? t.pending.el : t.state === 'busy' ? t.live : t.feed.lastElementChild; while (n && !n.offsetHeight) n = n.previousElementSibling;
+  return n ? Math.max(0, Math.min(most, Math.ceil(n.getBoundingClientRect().bottom - t.feed.getBoundingClientRect().top - s.clientHeight))) : 0;
+}
+const atEnd = t => opt('inputAt') === 'top' && t.inBox ? Math.abs(endOf(t) - t.scroll.scrollTop) < 60 : endOf(t) - t.scroll.scrollTop < 60;
+const toEnd = t => { t.scroll.scrollTop = endOf(t); };
+function drawJump(t) { $('jump').hidden = !(t.inBox && opt('jump') && !fullScreen(t) && !atEnd(t)); $('jump').textContent = (t.scroll.scrollTop > endOf(t) ? '↑' : '↓') + ' Newest'; }
 // The running program's terminal is as tall as what it has printed so far.
 function grow(t) {
   if (!t.inBox || t.state !== 'busy') return;
@@ -108,7 +115,7 @@ function wire(t) {
     return !shortcut(e, true);
   });
   term.onBell(() => { if (opt('bell')) bridge.beep(); });
-  t.scroll.addEventListener('scroll', () => { if (t === cur) $('jump').hidden = !(t.inBox && opt('jump') && !fullScreen(t) && !atEnd(t)); });
+  t.scroll.addEventListener('scroll', () => { if (t === cur) drawJump(t); });
   term.parser.registerOscHandler(133, data => { const p = data.split(';'); if (p[p.length - 1] === 'k=' + t.nonce) (t.inBox ? boxMark : mark)(t, p); return true; });
   term.buffer.onBufferChange(() => { t.box.classList.toggle('full', fullScreen(t)); if (t === cur) refresh(); else drawStill(t); size(t); if (t === cur) focusRight(); });
   t.feed.addEventListener('mouseup', () => { if (t.inBox && t.state === 'prompt' && getSelection().isCollapsed) $('ask').focus(); });

@@ -2,7 +2,7 @@
 // ── settings: defaults, themes, shortcuts, header menus and the settings page ───────────────────────────────────
 const ALWAYS_ASK = ['rm', 'sudo', 'dd', 'mkfs', 'shred', 'shutdown', 'reboot', 'git push', 'git reset', 'git clean', 'chmod', 'chown', 'curl', 'wget', 'ssh', 'scp'];   // same list in agent.py
 const DEF = {
-  theme: 'midnight', custom: { bg: '#101418', text: '#e6e6e6', accent: '#5aa9e6' }, opacity: 100, zoom: 100, font: '', fontSize: 14, lineHeight: 1.35, inputAt: 'flow', promptWho: true, promptDir: true, promptGit: true,
+  theme: 'midnight', custom: { bg: '#101418', text: '#e6e6e6', accent: '#5aa9e6' }, opacity: 100, zoom: 100, font: '', fontSize: 14, lineHeight: 1.35, inputAt: 'top', promptWho: true, promptDir: true, promptGit: true,
   promptOwnLine: false, compact: false, dividers: true, jump: true, hints: true, cursor: 'block', blink: true, vertical: false, closeSide: 'right', dots: true,
   head: { files: 'left', agents: 'left', search: 'right', changes: 'right', themes: 'off', gear: 'right' }, restore: true, warnClose: true, newDir: 'same', newPlace: 'end', suggest: true, copySelect: false, rightClick: 'menu', scrollback: 10000, bell: false,
   notifyLong: true, notifySecs: 20, notifyAsk: true, notifyAgent: true, saved: [], keys: {}, redact: true, redactPatterns: [], autoChat: true, neverChat: [], agentMode: true, rules: [], sendFailed: true,
@@ -31,6 +31,7 @@ function themeOf(key) {
   const c = { ...DEF.custom, ...opt('custom') }; return { name: 'Custom', ...c, pal: themeOf(dark(c.bg) ? 'midnight' : 'paper').pal };
 }
 const MONO = '"JetBrains Mono","Fira Code","DejaVu Sans Mono",monospace';
+let inputWas = '';
 function apply() {
   const th = themeOf(opt('theme')), s = document.documentElement.style, b = document.body.classList;
   s.setProperty('--bg', th.bg); s.setProperty('--win', th.bg + (opt('opacity') < 100 ? Math.round(opt('opacity') * 2.55).toString(16).padStart(2, '0') : '')); s.setProperty('--text', th.text); s.setProperty('--accent', th.accent); s.colorScheme = dark(th.bg) ? 'dark' : 'light';
@@ -39,12 +40,13 @@ function apply() {
   ['black', 'red', 'green', 'yellow', 'blue', 'magenta', 'cyan', 'white'].forEach((n, i) => { THEME[n] = th.pal[i]; THEME['bright' + n[0].toUpperCase() + n.slice(1)] = th.pal[i + 8]; });
   const font = opt('font') ? `"${opt('font').replace(/["\\]/g, '')}",${MONO}` : MONO;
   s.setProperty('--mono', font); s.setProperty('--fs', opt('fontSize') + 'px'); s.setProperty('--lh', opt('lineHeight'));
-  b.toggle('bottom', opt('inputAt') === 'bottom'); b.toggle('compact', opt('compact')); b.toggle('nolines', !opt('dividers')); b.toggle('vertical', opt('vertical')); b.toggle('closeleft', opt('closeSide') === 'left'); b.toggle('nodots', !opt('dots')); b.toggle('dimpanes', opt('dimPanes'));
+  b.toggle('top', opt('inputAt') === 'top'); b.toggle('bottom', opt('inputAt') === 'bottom'); b.toggle('compact', opt('compact')); b.toggle('nolines', !opt('dividers')); b.toggle('vertical', opt('vertical')); b.toggle('closeleft', opt('closeSide') === 'left'); b.toggle('nodots', !opt('dots')); b.toggle('dimpanes', opt('dimPanes'));
   for (const t of tabs.values()) Object.assign(t.term.options, termLook());
   const hint = (n, k) => { const d = el('div'); d.append(el('span', '', n), ...(k ? k.split(/\+(?!$)/) : ['–']).map(x => el('kbd', '', x))); return d; };
   $('hints').replaceChildren(hint('Command palette', keyOf('palette')), hint('Search commands', keyOf('search')), hint('Switch to the agent', keyOf('mode')), hint('Settings', keyOf('settings')), hint('Slash commands', '/'));
   bridge.look(opt('opacity') / 100, opt('zoom') / 100); header();
   if (cur) { refresh(); for (const t of panesOf(cur.g)) { drawStill(t); size(t); } }
+  if (inputWas !== opt('inputAt')) { inputWas = opt('inputAt'); for (const t of tabs.values()) toEnd(t); }
 }
 const termLook = () => ({ theme: THEME, fontSize: opt('fontSize'), fontFamily: getComputedStyle(document.documentElement).getPropertyValue('--mono') || MONO, cursorStyle: opt('cursor'), cursorBlink: opt('blink'), scrollback: opt('scrollback') });
 
@@ -168,7 +170,7 @@ const PAGES = [
     'Size', num('zoom', 'Text and icon size', 70, 200, 5, 'Makes the whole app bigger or smaller: text, icons, buttons and menus. Changes when you let go.', '%'), num('fontSize', 'Terminal text only', 8, 28, 1, 'Commands and their output. Also Ctrl + and Ctrl -.', 'px'),
     'Theme', own('Theme', themeCards), ...(opt('theme') === 'custom' ? [own('Custom colors', customColors)] : []),
     'Window', num('opacity', 'Background opacity', 20, 100, 5, 'Lower lets your desktop show through. Text stays solid.', '%'), yes('frame', 'Use the system’s title bar', 'Changes the next time you start the app.'),
-    'Input', sel('inputAt', 'Input position', { flow: 'Follows the output down', bottom: 'Always at the bottom' }), yes('promptWho', 'Show user and computer name'), yes('promptDir', 'Show the folder'), yes('promptGit', 'Show the git branch'), yes('promptOwnLine', 'Type on the line below the prompt'),
+    'Input', sel('inputAt', 'Input position', { top: 'Always at the top, newest first', flow: 'Follows the output down', bottom: 'Always at the bottom' }), yes('promptWho', 'Show user and computer name'), yes('promptDir', 'Show the folder'), yes('promptGit', 'Show the git branch'), yes('promptOwnLine', 'Type on the line below the prompt'),
     'Panes', yes('dimPanes', 'Dim the panes you’re not using'), yes('focusMouse', 'Pane under the mouse gets the keyboard'),
     'Blocks', yes('compact', 'Compact mode', 'Less space between commands.'), yes('dividers', 'Lines between blocks'), yes('jump', 'Button to jump to the newest output'), yes('hints', 'Shortcut hints in an empty tab'),
     'Text', sel('font', 'Terminal font', { '': 'Default', ...Object.fromEntries((info.fonts || []).map(f => [f, f])) }), num('lineHeight', 'Line height of finished output', 1, 2, .05),

@@ -152,3 +152,18 @@ def test_background_is_see_through(ui):
         while not all(map(ok, alpha())) and time.time() < end: ui.js("return 1"); time.sleep(.03)
         assert all(map(ok, alpha())), alpha()
     becomes(lambda a: 110 < a < 145); ui.js("put('opacity',100)"); becomes(lambda a: a == 255); ui.js("put('opacity',30)"); becomes(lambda a: a < 90)      # live, both ways
+
+
+def test_input_stays_at_the_top(ui):
+    top = lambda s="document.querySelector('footer')": ui.js(f"return Math.round({s}.getBoundingClientRect().top - cur.pane.getBoundingClientRect().top)")
+    B = "cur.blocks.at(%d).el"
+    assert top() == 0; ui.do("echo first"); ui.do("echo second"); assert top() == 0 and top() < top(B % -1) < top(B % 0)
+    ui.do("seq 1 300"); assert top() == 0; ui.until("atEnd(cur) && $('jump').hidden")                                   # a long one: its last line is in view, with the older ones right below
+    r = ui.js("const b=cur.blocks.at(-1).el.getBoundingClientRect(), p=cur.pane.getBoundingClientRect(); return [b.bottom<=p.bottom+1, b.bottom>p.bottom-80, b.top<p.top]"); assert r == [True, True, True]
+    ui.js("cur.scroll.scrollTop=cur.scroll.scrollHeight"); ui.until("!$('jump').hidden && $('jump').textContent[0]==='↑'"); ui.js("$('jump').click()"); ui.until("$('jump').hidden")
+    ui.put("echo go; sleep .8; echo stop"); ui.key("Enter"); ui.until("cur.state==='busy' && cur.live.offsetHeight>0")
+    assert top() < top(B.replace("blocks.at(%d)", "run")) < top("cur.live") < top("cur.blocks.at(-1).el")     # command, its output, then older ones
+    ui.until("cur.state==='prompt'"); ui.until("cur.scroll.scrollTop===0"); assert top() < top(B % -1) < top(B % -2)
+    ui.put("ec"); ui.key("Tab"); ui.until("!$('menu').hidden"); assert ui.js("const m=$('menu').getBoundingClientRect(), p=cur.pane.getBoundingClientRect(); return m.top>=document.querySelector('#line').getBoundingClientRect().bottom && m.bottom<=p.bottom")
+    ui.key("Escape"); ui.js("put('inputAt','flow')"); ui.until("atEnd(cur)"); assert top(B % -1) > top(B % -2) and top() > 100
+    ui.js("put('inputAt','bottom')"); assert ui.js("return cur.pane.getBoundingClientRect().bottom-document.querySelector('footer').getBoundingClientRect().bottom") < 2

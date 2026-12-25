@@ -110,6 +110,7 @@ def test_completion(tmp_path):
 
 
 def test_input_moves_down_and_palette(ui):
+    ui.js("put('inputAt','flow')")
     top = lambda: ui.js("return Math.round($('line').getBoundingClientRect().top)")
     fits = "Math.round(document.querySelector('footer').getBoundingClientRect().bottom) <= innerHeight + 1"
     a = top(); assert a < 90 and ui.js("return $('hints').classList.contains('show')")        # a new tab: at the top, with hints

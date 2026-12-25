@@ -198,3 +198,7 @@ header,footer,.xterm .xterm-viewport,.xterm { background:none !important; }
 .hunk { position:relative; } .hunk .diff { font-size:12px; } .diff .at { color:var(--dim); background:var(--panel); } .hask { position:absolute; right:8px; top:6px; opacity:0; } .hunk:hover .hask,.hask:focus { opacity:1; } .cfoot { padding:14px; } .cmsg { width:100%; margin-bottom:8px; background:var(--panel); color:inherit; border:1px solid var(--line); border-radius:6px; padding:7px 10px; font:inherit; resize:vertical; }
 /* a narrow pane: the prompt gets a line of its own */
 .pane { container-type:inline-size; } @container (max-width:640px) { #line { flex-wrap:wrap; row-gap:4px; } #line #prompt,#line.long #prompt { flex:0 0 100%; max-width:100%; } #line #edit,#line.long #edit { order:2; flex:0 0 100%; } #line > button,#line > select,#line > #vim { order:3; } }
+/* input at the top: newest first. The page order stays oldest first, only the drawing is turned around. */
+.top .pane footer,.top .still { order:-2; } .top .pane #answer { order:-1; } .top .term:not(.raw):not(.full) .feed { display:flex; flex-direction:column-reverse; } .top .feed > * { flex:none; min-width:0; }
+.top .term:not(.raw):not(.full) .live:not(.idle) { order:1; box-shadow:0 1px 0 var(--line); } .top .block.running { order:2; }
+.top .block,.top .turnbox { border-top:0; border-bottom:1px solid var(--line); } .top .block.running { border-bottom:0; } .top.nolines .block,.top.nolines .turnbox { border-bottom-color:transparent; } .top .terms { border-bottom:0; } .top #jump { bottom:auto; top:12px; }
