@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src file: qrc:; style-src file: 'unsafe-inline'; font-src file: data:; img-src file: data:">
+<title>Claude Terminal</title>
+<link rel="stylesheet" href="vendor/xterm.css">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header><div id="tabs" role="tablist"></div><button id="new" title="New tab (Ctrl+Shift+T)">+</button></header>
+<main id="terms"></main>
+<section id="answer" hidden>
+  <div class="bar"><span>Conversation</span><span class="grow"></span>
+    <button id="forget" title="Forget this conversation and close">Clear</button><button id="hide" title="Close (Esc)">Close</button></div>
+  <div id="text"></div>
+</section>
+<footer>
+  <select id="model" title="Which AI answers in this tab"></select>
+  <button id="auto" title="When on, a sentence typed at the prompt moves down here. Esc sends it back.">Auto-chat</button>
+  <input id="ask" autocomplete="off" spellcheck="false" placeholder="Ask in plain English. Press # at an empty prompt to get here.">
+  <button id="go">Ask</button>
+  <button id="agent" title="Open the AI's own agent in a new tab, in this folder. It asks before changing things.">Agent</button>
+</footer>
+<script src="qrc:///qtwebchannel/qwebchannel.js"></script>
+<script src="vendor/xterm.js"></script>
+<script src="vendor/addon-fit.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

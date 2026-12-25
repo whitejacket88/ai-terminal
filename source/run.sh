@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# Starts the app. The first time, it sets up its own Python packages in .venv (about 700 MB).
+set -euo pipefail
+cd "$(dirname "$(readlink -f "$0")")"
+[ "$(id -u)" -ne 0 ] || { echo "Don't use sudo: run it as yourself."; exit 1; }
+if ! .venv/bin/python -c 'import PyQt6.QtWebEngineWidgets' 2>/dev/null; then
+  echo "Setting up (first run only)..."
+  python3 -m venv .venv
+  .venv/bin/pip install -q -r requirements-lock.txt
+fi
+if [ "${1:-}" = "--add-to-menu" ]; then
+  d="${XDG_DATA_HOME:-$HOME/.local/share}/applications"; mkdir -p "$d"
+  printf '[Desktop Entry]\nType=Application\nName=Claude Terminal\nComment=Terminal with AI help\nExec="%s/run.sh"\nIcon=utilities-terminal\nCategories=System;TerminalEmulator;\n' "$PWD" > "$d/claude-terminal.desktop"
+  echo "Added to your apps menu."; exit 0
+fi
+exec .venv/bin/python app/main.py "$@"
