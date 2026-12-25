@@ -12,6 +12,7 @@ new QWebChannel(qt.webChannelTransport, ch => {
   bridge.ai.connect(onAi);
   bridge.completed.connect(onCompleted);
   bridge.agentEvent.connect(onAgent);
+  bridge.ran.connect((n, s) => { const f = calls.get(n); calls.delete(n); if (f) f(JSON.parse(s)); });
   bridge.models.connect(s => { found = JSON.parse(s); pickModel(cur && cur.model); if (setOpen && setAt === 'cli') drawSettings(); });
   bridge.settings(s => {
     prefs = JSON.parse(s);

@@ -11,7 +11,7 @@ def test_permission_rules(tmp_path):
     (tmp_path / "out").symlink_to("/etc")
     d = lambda name, given, prefs=None, s=None: agent.decide(name, given, prefs or {}, str(tmp_path), s or S())
     sh = lambda c, **p: d("Bash", {"command": c}, p)
-    assert sh("ls") == "ask" and sh("ls", agentCommands="allow") == "allow"
+    assert sh("make") == "ask" and sh("make", agentCommands="allow") == "allow"
     for c in ("rm -rf x", "sudo ls", "cd a && rm x", "/bin/rm x", "git  push origin", "a; sudo b", "xargs rm", "$(rm x)"): assert sh(c, agentCommands="allow") == "ask", c
     for c in ("npm test", "cat form.txt", "echo farm"): assert sh(c, agentCommands="allow") == "allow", c
     ok = {"allowCommands": ["git status", "npm test*"]}
@@ -62,7 +62,7 @@ def test_settings_page(ui):
     for page in ui.js("return PAGES.map(p=>p[0])"):
         ui.js(f"openSettings('{page}')"); assert ui.js("return $('setrows').querySelectorAll('.row').length") > 0, page
     ui.js("openSettings('look'); document.querySelectorAll('.themes button')[6].click()")
-    assert ui.js("return [prefs.theme, getComputedStyle(document.body).backgroundColor, cur.term.options.theme.background]") == ["paper", "rgb(251, 250, 246)", "#fbfaf6"]
+    assert ui.js("return [prefs.theme, getComputedStyle(document.body,'::before').backgroundColor, cur.term.options.theme.background]") == ["paper", "rgb(251, 250, 246)", "#fbfaf600"]
     ui.js("$('setq').value='bell'; $('setq').oninput(); document.querySelector('#setrows .switch').click()")
     saved = json.loads((ui.home / "cfg/settings.json").read_text()); assert saved["theme"] == "paper" and saved["bell"] is True
     assert (ui.home / "cfg/settings.json").stat().st_mode & 0o77 == 0

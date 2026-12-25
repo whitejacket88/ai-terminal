@@ -11,7 +11,8 @@
 <header><span id="hl"></span><div id="tabs" role="tablist"></div><button id="new" title="New tab (Ctrl+Shift+T)">+</button><button id="more" class="ic" title="More ways to open a tab"><svg viewBox="0 0 16 16"><path d="m5 6.5 3 3 3-3"/></svg></button><div id="drag"></div>
   <span id="hr"></span><button id="me" title="Menu"></button>
   <span id="win"><button data-w="min" class="ic" title="Minimize"><svg viewBox="0 0 16 16"><path d="M4 8h8"/></svg></button><button data-w="max" class="ic" title="Maximize"><svg viewBox="0 0 16 16"><path d="M4.5 4.5h7v7h-7z"/></svg></button><button data-w="close" class="ic" title="Close"><svg viewBox="0 0 16 16"><path d="m4.5 4.5 7 7m0-7-7 7"/></svg></button></span></header>
-<main id="terms"><button id="jump" hidden>↓ Newest</button></main>
+<div id="mid"><aside id="side" hidden></aside><div id="sidebar" class="grip" hidden></div><main id="terms"></main><div id="viewbar" class="grip" hidden></div><aside id="view" hidden></aside></div>
+<div id="park" hidden><button id="jump" hidden>↓ Newest</button>
 <section id="answer" hidden>
   <div class="bar"><span>Conversation</span><span class="grow"></span>
     <button id="forget" title="Forget this conversation and close">Clear</button><button id="hide" title="Close (Esc)">Close</button></div>
@@ -23,6 +24,7 @@
   <div id="line">
     <span id="prompt"></span>
     <div id="edit"><div id="ghost" aria-hidden="true"></div><textarea id="ask" rows="1" autocomplete="off" spellcheck="false" aria-label="Command or question"></textarea></div>
+    <span id="vim" hidden></span>
     <button id="mode" title="Command or chat. Click or press Ctrl+I to switch by hand."></button>
     <select id="model" title="Which AI answers in this tab"></select>
     <button id="go">Run</button>
@@ -30,6 +32,7 @@
   </div>
 </footer>
 <section id="hints" aria-hidden="true"></section>
+</div>
 <section id="settings"><nav><input id="setq" placeholder="Search settings" aria-label="Search settings" autocomplete="off" spellcheck="false"><div id="setnav"></div></nav><div id="setrows"></div></section>
 <div id="palette" hidden><div class="sheet"><input id="pq" placeholder="Search actions, models and earlier commands" aria-label="Command palette" autocomplete="off" spellcheck="false"><div id="plist" role="listbox"></div></div></div>
 <script src="qrc:///qtwebchannel/qwebchannel.js"></script>
@@ -39,6 +42,9 @@
 <script src="app.js"></script>
 <script src="agent.js"></script>
 <script src="settings.js"></script>
+<script src="panes.js"></script>
+<script src="input.js"></script>
+<script src="panels.js"></script>
 <script src="boot.js"></script>
 </body>
 </html>

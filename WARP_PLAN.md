@@ -17,9 +17,9 @@ Still open from those: `/plan` and `/compact`, attaching selected text, a file p
 Version 0.3: the look follows Warp's (black, typing on the prompt line, one top bar, hints in an empty tab, command palette on Ctrl+Shift+P).
 Version 0.4: step 6 (agent in the conversation, with approvals, plan mode and permission rules), step 7 (Ollama agent), and from step 8:
 themes, saved commands, restored tabs. Also the settings page, configurable header bar, tab menus, custom shortcuts, notifications.
-Still missing compared with Warp: split panes, conversation history after closing, a code review panel for git changes, file explorer,
-Codex as an agent in the conversation, Vim keys in the input, syntax colors in the input. Left out on purpose: accounts, cloud, teams, billing.
-**Next: split panes, then conversation history.** `/classic` keeps the shell's own prompt available.
+Version 0.5: split panes, saved conversations, git changes panel, file explorer and editor, Codex as an agent in the conversation,
+colors and Vim keys in the input, see-through background on Wayland. Left out on purpose: accounts, cloud, teams, billing.
+`/classic` keeps the shell's own prompt available.
 
 ## Steps, in order
 **1. One input box for commands and chat.** The biggest difference. Warp has one box at the bottom that switches mode.

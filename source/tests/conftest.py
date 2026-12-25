@@ -44,6 +44,7 @@ for line in sys.stdin:
     o = json.loads(line)
     if o["type"] == "control_request": open("/tmp/none","a") if 0 else None; out({"type":"control_response","response":{}}); print(json.dumps(o["request"]), file=open(__file__+".ctl","a")); continue
     if o["type"] != "user": continue
+    out({"type":"system","subtype":"init","session_id":"sess-1"})
     q = o["message"]["content"]; print(q, file=open(__file__+".said","a"))
     text("Let me **look**. <img src=x onerror=alert(1)>")
     if "edit" in q: res = tool("Edit", {"file_path":"a.txt","old_string":"one\ntwo","new_string":"one\n2"})
@@ -63,7 +64,7 @@ def ui(qapp, tmp_path, monkeypatch, request):
     (tmp_path / "bin").mkdir(); f = tmp_path / "bin/claude"; f.write_text(FAKE); (tmp_path / 'bin/fake_agent').write_text(AGENT); f.chmod(0o755)
     # the two Kali habits that break simple shell integrations
     (tmp_path / ".bashrc").write_text("PS1='\\n$ '\nPROMPT_COMMAND='PROMPT_COMMAND=echo'\n")
-    monkeypatch.setenv("HOME", str(tmp_path)); monkeypatch.setenv("SHELL", "/bin/bash")
+    monkeypatch.setenv("HOME", str(tmp_path)); monkeypatch.setenv("SHELL", "/bin/bash"); monkeypatch.delenv("XDG_DATA_HOME", raising=False)
     monkeypatch.setenv("PATH", f"{tmp_path}/bin:/usr/bin:/bin")
     monkeypatch.setattr(main, "CONFIG", tmp_path / "cfg/settings.json")
     (tmp_path / "cfg").mkdir(); (tmp_path / "cfg/settings.json").write_text(json.dumps({"classic": classic, "agentMode": bool(request.node.get_closest_marker("agent"))}))

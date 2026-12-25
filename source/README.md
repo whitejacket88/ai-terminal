@@ -21,24 +21,34 @@ shows which it will be: **Command** or **Chat**. Ctrl+Shift+P opens the command 
 - **Settings:** Ctrl+, or the round button at the top right. Themes, fonts, input position, tabs, shortcuts, permissions, MCP servers, rules, privacy.
 - **Tabs:** right-click to rename, color or duplicate; drag to move. The arrow next to + has more ways to open one.
 
+- **Split panes:** Ctrl+Shift+D to the right, Ctrl+Shift+E downward, Alt+arrows to move, Ctrl+Shift+Enter makes one big and back,
+  Ctrl+Shift+W closes one. Drag the line between them; double-click it to even them out.
+- **Files** (Ctrl+Shift+F): browse the tab's folder, open and edit a file, right-click for more.
+- **Git changes** (Ctrl+Shift+G): see, stage, undo and commit changes, or ask the AI about them. Undo can't be taken back; a new file goes to the trash.
+- **Conversations** (Ctrl+Shift+H): open and earlier ones. Opening an earlier one lets you go on with it.
+- **Input:** commands are colored as you type; red means the program wasn't found. Vim keys are a setting, under Features.
+
 ## The agent
-Type what you want. With Claude or an Ollama model that supports tools, the AI works in the conversation: it runs commands, reads and edits
+Type what you want. With Claude, Codex or an Ollama model that supports tools, the AI works in the conversation: it runs commands, reads and edits
 files, and asks first. **Run** or Ctrl+Enter says yes, **Skip** or Esc says no, **Edit** changes the command, and typing a sentence tells it what
 to do instead. The label at the end of the input line ("Asks first") changes how much it may do; `/plan` lets it only look and plan.
 
-- Claude Code decides by itself that some commands are read-only and runs those without asking. It can also read files in the folder.
+- Harmless reading, like `ls` or `cat` inside the folder, never asks. Hidden files and anything outside the folder do.
+  Claude Code has its own list of read-only commands and can read files in the folder.
 - "Always ask" words are a safety net, not a guarantee. "Run without asking" means what it says.
 - Its commands run in the tab's folder but not in your shell, and have no keyboard: `sudo` commands are handed to you to run.
-- Codex only answers in the conversation. Its own agent opens in a separate tab from the + menu.
+- Codex's commands can be allowed or skipped, but not edited.
 
 ## Good to know
 - What is sent: your question, the folder's name, the conversation, and whatever has a "sends:" label.
   Explain and Fix send that command and its output.
   Common kinds of passwords and keys are taken out first, but that can't catch everything.
+- Conversations are saved in `~/.local/share/claude-terminal`, readable only by you, with command output in them. Settings → Privacy turns
+  that off or deletes them. Claude Code and Codex keep their own copy.
 - API keys are removed from the AI programs' environment, so usage goes to your plan, not to a key.
 - The box and blocks need bash. Other shells work as a plain terminal.
 - For your own use. If you give this to others, Claude has to go through API keys, and the name needs to change.
 
 ## Code
-`app/main.py` window and bridge · `app/pty_session.py` shell · `app/agent.py` agent · `app/providers.py` answers · `app/completion.py` Tab · `app/shell/` bash marks · `app/web/` interface
+`app/main.py` window and bridge · `app/pty_session.py` shell · `app/agent.py` agent · `app/providers.py` answers · `app/completion.py` Tab · `app/project.py` git and files · `app/store.py` conversations · `app/shell/` bash marks · `app/web/` interface
 Tests: `tests/all.sh`

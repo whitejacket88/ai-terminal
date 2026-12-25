@@ -9,35 +9,38 @@ let THEME = { background: '#000000', foreground: '#d9dce3', cursor: '#d97757', s
 // A tab is either "box" (blocks and conversation in one scroll, commands typed in the box below) or a plain terminal
 // (agents, shells other than bash, and /classic), where the terminal fills the tab and the shell shows its own prompt.
 function openTab(agent, o = {}) {
+  if (o.layout) return openLayout(o);
+  const pane = el('div', 'pane'), wrap = el('div', 'terms'), still = el('div', 'still'), g = o.g || newGroup(o); still.hidden = true; pane.append(wrap, still);
+  if (o.slot) { pane.style.flex = o.slot.style.flex; o.slot.replaceWith(pane); } else g.root.append(pane);
   const box = el('div', 'term'), scroll = el('div', 'scroll'), feed = el('div', 'feed'), live = el('div', 'live idle'), screen = el('div', 'screen');
-  live.append(screen); feed.append(live); scroll.append(feed); box.append(scroll); $('terms').append(box);
+  live.append(screen); feed.append(live); scroll.append(feed); box.append(scroll); wrap.append(box);
   const term = new Terminal({ allowProposedApi: true, ...termLook() });
   const fit = new FitAddon.FitAddon();
-  screen.style.height = Math.max(100, room() - 16) + 'px';
+  screen.style.height = Math.max(100, pane.clientHeight - 60) + 'px';
   term.loadAddon(fit); term.open(screen); fit.fit();
-  const t = { term, fit, box, scroll, feed, live, screen, agent, blocks: [], state: 'busy', typed: false, line: '', names: new Set(), turns: [], open: false,
-    history: [], attached: new Set(), draft: '', lock: null, place: {}, model: agent ? agent.key : (cur ? cur.model : prefs.model), title: agent ? agent.provider : 'shell', name: o.name || '', color: o.color || '', first: o.run || '', plan: false, ag: null };
+  const t = { pane, wrap, still, g, head: g.head, label: g.label, log: [], chat: null, session: null, term, fit, box, scroll, feed, live, screen, agent, blocks: [], state: 'busy', typed: false, line: '', names: new Set(), turns: [], open: false,
+    history: [], attached: new Set(), draft: '', lock: null, place: {}, model: agent ? agent.key : (cur ? cur.model : prefs.model), title: agent ? agent.provider : 'shell', first: o.run || '', plan: false, ag: null };
+  pane.t = t; for (const k of ['name', 'color']) Object.defineProperty(t, k, { get: () => g[k], set: v => { g[k] = v; } });
   bridge.openTab(JSON.stringify({ cols: term.cols, rows: term.rows, from: opt('newDir') === 'same' ? cur && cur.id : null, cwd: o.cwd || '', agent, classic: o.classic || opt('classic') }), r => {
     r = JSON.parse(r);
-    if (r.error) { term.dispose(); box.remove(); showError(r.error); if (o.done) o.done(); return; }
+    if (r.error) { term.dispose(); if (panesOf(g).length) unsplit(pane); else { g.root.remove(); g.head.remove(); } showError(r.error); if (o.done) o.done(); return; }
     t.id = r.id; t.nonce = r.nonce; t.inBox = r.box; box.classList.toggle('raw', !r.box);
     tabs.set(t.id, t);
-    t.head = el('div', 'tab'); t.label = el('span', '', t.name || t.title); t.head.tab = t;
-    const x = el('button', '', '×'); x.title = 'Close tab (Ctrl+Shift+W)'; x.onclick = e => { e.stopPropagation(); closeTab(t); };
-    t.head.append(t.label, x); t.head.onmousedown = e => { if (e.button === 1) { e.preventDefault(); closeTab(t); } else if (e.button === 0) { show(t); dragging = t.head; } };
-    t.head.onmouseup = e => { if (e.button === 2) popup(e.clientX, e.clientY, tabMenu(t)); }; t.head.ondblclick = () => rename(t);
-    if (cur && cur.head && opt('newPlace') === 'next' && !o.restored) cur.head.after(t.head); else $('tabs').append(t.head);
+    pane.addEventListener('mousedown', () => { if (cur !== t && !setOpen) show(t); }, true); pane.addEventListener('mouseenter', () => { if (opt('focusMouse') && cur && cur !== t && cur.g === g && !document.querySelector('.dragging') && mayFocus()) show(t); });
+    if (t.head.isConnected) ; else if (cur && cur.head && opt('newPlace') === 'next' && !o.restored) cur.head.after(t.head); else $('tabs').append(t.head);
     tint(t); wire(t); show(t); if (o.done) o.done();
-    t.watch = new ResizeObserver(() => requestAnimationFrame(() => { if (t === cur) layout(); })); t.watch.observe(feed);
+    t.watch = new ResizeObserver(() => requestAnimationFrame(() => { if (!tabs.has(t.id)) return; layout(t); const s = pane.clientWidth + 'x' + pane.clientHeight; if (s !== t.was) { t.was = s; if (t === cur) refresh(); size(t); } })); t.watch.observe(feed); t.watch.observe(pane);
+    if (o.chat) bringBack(t, o.chat);
     for (const b of (early.get(t.id) || [])) feed_(t, b);
     early.delete(t.id);
   });
 }
 function closeTab(t) { if (t.dead) return drop(t); t.closing = true; bridge.closeTab(t.id); }
 function drop(t) {
-  const list = heads().map(h => h.tab).filter(Boolean), i = list.indexOf(t), n = list[i + 1] || list[i - 1];
-  agentClose(t); if (!t.agent && t.place.cwd) closed.push({ cwd: t.place.cwd, name: t.name, color: t.color }); saveTabs();
-  tabs.delete(t.id); if (t.watch) t.watch.disconnect(); t.term.dispose(); t.box.remove(); t.head.remove();
+  const g = t.g, mates = panesOf(g).filter(o => o !== t), list = heads().map(h => h.tab).filter(Boolean), i = list.indexOf(g.active), n = mates[0] || list[i + 1] || list[i - 1];
+  agentClose(t); if (!t.agent && t.place.cwd) closed.push({ cwd: t.place.cwd, name: mates.length ? '' : t.name, color: mates.length ? '' : t.color }); saveTabs();
+  if (t === cur) park();
+  tabs.delete(t.id); if (t.watch) t.watch.disconnect(); t.term.dispose(); if (mates.length) { unzoom(g); steady(g, () => unsplit(t.pane)); if (g.active === t) { g.active = mates[0]; title(g.active, g.active.auto || g.active.title); } } else { g.root.remove(); t.head.remove(); }
   if (cur === t) { cur = null; if (n) { if (setOpen) cur = n; else show(n); } else openTab(); }
   dot();
 }
@@ -46,31 +49,35 @@ const early = new Map();         // output that arrives before openTab has answe
 let dragging = null;
 function show(t) {
   if (setOpen) leaveSettings();
-  if (cur && cur !== t) cur.draft = $('ask').value;
+  const was = cur !== t ? cur : null; if (was) was.draft = $('ask').value;
   if (cur !== t) $('ask').value = t.draft;
-  cur = t; t.unseen = false;
-  for (const o of tabs.values()) o.box.classList.toggle('on', o === t);
+  cur = t; t.unseen = false; const g = t.g; g.active = t;
+  if (g.root.classList.contains('zoomed') && !t.pane.classList.contains('big')) { unzoom(g); g.root.classList.add('zoomed'); t.pane.classList.add('big'); }
+  for (const o of tabs.values()) { const on = o.g === g; o.box.classList.toggle('on', on); o.g.root.classList.toggle('on', on); o.pane.classList.toggle('active', o === t); }
+  g.root.classList.toggle('several', panesOf(g).length > 1); if (document.querySelector('footer').parentElement !== t.pane) { t.pane.append(...movers()); t.wrap.append($('jump')); if (vim.mode !== 'insert') vim.mode = 'insert'; }
+  t.still.hidden = true; if (was && tabs.has(was.id)) drawStill(was); title(t, t.auto || t.title);
   for (const h of heads()) h.classList.toggle('on', h === t.head);
   dot(t);
-  pickModel(t.model); drawAnswer(); refresh(); size(t); focusRight();
+  pickModel(t.model); drawAnswer(); refresh(); for (const o of panesOf(g)) size(o); focusRight(); if (was) panelsSoon();
 }
 const fullScreen = t => t.inBox && t.term.buffer.active.type === 'alternate';
 // Don't take the keyboard away from a menu, the settings or a command being edited.
-const mayFocus = () => !setOpen && !pal && !document.querySelector('.popup') && !(document.activeElement && document.activeElement.closest('.tool,.tab,#settings') && /^(INPUT|TEXTAREA)$/.test(document.activeElement.tagName));
+const mayFocus = () => !setOpen && !pal && !document.querySelector('.popup') && !(document.activeElement && document.activeElement.closest('.tool,.tab,#settings,#side,#view') && /^(INPUT|TEXTAREA)$/.test(document.activeElement.tagName));
 const focusRight = () => { if (cur && !setOpen) cur.inBox && cur.state === 'prompt' ? $('ask').focus() : cur.term.focus(); };
 function size(t) {
   if (setOpen || !t.box.classList.contains('on')) return;
   const end = atEnd(t);
-  layout();
-  t.screen.style.height = t.inBox && !fullScreen(t) ? Math.max(100, room() - 16) + 'px' : '';
+  layout(t);
+  t.screen.style.height = t.inBox && !fullScreen(t) ? Math.max(100, room(t) - 16) + 'px' : '';
   t.fit.fit(); grow(t); if (end) toEnd(t);
 }
 // The input follows the last block down the window and stops at the bottom edge, where the blocks start to scroll.
-const room = () => innerHeight - document.querySelector('header').offsetHeight - ($('hints').parentElement.querySelector('footer').offsetHeight || 0);
-function layout() {
-  const t = cur; if (!t || setOpen) return;
+const room = t => t.pane.clientHeight - (t === cur ? document.querySelector('footer').offsetHeight + ($('answer').offsetHeight || 0) : t.still.offsetHeight);
+function layout(t = cur) {
+  if (!t || setOpen || !t.box.classList.contains('on')) return;
   const flows = t.inBox && !fullScreen(t) && opt('inputAt') === 'flow', end = atEnd(t);
-  $('terms').style.flex = flows ? '0 0 ' + Math.min(room(), t.feed.offsetHeight + 1) + 'px' : '1 1 0';
+  t.wrap.style.flex = flows ? '0 0 ' + Math.min(room(t), t.feed.offsetHeight + 1) + 'px' : '1 1 0';
+  if (t !== cur) { if (end) toEnd(t); return; }
   $('hints').hidden = !flows; $('hints').classList.toggle('show', opt('hints') && flows && !t.blocks.length && !t.turns.length && t.state !== 'busy');
   if (end) toEnd(t);
   $('jump').hidden = !(t.inBox && opt('jump') && !fullScreen(t) && !atEnd(t));
@@ -83,7 +90,7 @@ function grow(t) {
   const b = t.term.buffer.active, cell = t.screen.clientHeight / t.term.rows, used = b.baseY ? t.term.rows : Math.max(t.used || 1, b.cursorY + 1);
   t.used = used; t.live.style.height = fullScreen(t) ? '' : Math.ceil(used * cell) + 'px';
 }
-function title(t, s) { t.auto = s; t.label.textContent = t.name || s; t.head.title = s; }
+function title(t, s) { t.auto = s; if (t.g.active && t.g.active !== t) return; t.label.textContent = t.name || s; t.head.title = s; }
 function feed_(t, b64) {
   const s = atob(b64), a = new Uint8Array(s.length);
   for (let i = 0; i < s.length; i++) a[i] = s.charCodeAt(i);
@@ -103,7 +110,7 @@ function wire(t) {
   term.onBell(() => { if (opt('bell')) bridge.beep(); });
   t.scroll.addEventListener('scroll', () => { if (t === cur) $('jump').hidden = !(t.inBox && opt('jump') && !fullScreen(t) && !atEnd(t)); });
   term.parser.registerOscHandler(133, data => { const p = data.split(';'); if (p[p.length - 1] === 'k=' + t.nonce) (t.inBox ? boxMark : mark)(t, p); return true; });
-  term.buffer.onBufferChange(() => { t.box.classList.toggle('full', fullScreen(t)); if (t === cur) { refresh(); size(t); focusRight(); } });
+  term.buffer.onBufferChange(() => { t.box.classList.toggle('full', fullScreen(t)); if (t === cur) refresh(); else drawStill(t); size(t); if (t === cur) focusRight(); });
   t.feed.addEventListener('mouseup', () => { if (t.inBox && t.state === 'prompt' && getSelection().isCollapsed) $('ask').focus(); });
 }
 
@@ -114,15 +121,16 @@ function boxMark(t, p) {
   if (p[0] === 'N') t.names = new Set(atob(p[1]).split('\n'));
   else if (p[0] === 'B') {
     t.state = 'prompt'; t.live.classList.add('idle');
-    bridge.place(t.id, r => { t.place = JSON.parse(r); saveTabs(); if (t.state === 'prompt') title(t, t.place.cwd.split('/').pop() || '/'); if (t === cur) refresh(); });
+    bridge.place(t.id, r => { t.place = JSON.parse(r); saveTabs(); if (t.state === 'prompt') title(t, t.place.cwd.split('/').pop() || '/'); if (t === cur) { refresh(); panelsSoon(); } else drawStill(t); });
     if (t === cur) { refresh(); if (mayFocus() && !$('model').matches(':focus')) $('ask').focus(); }
+    else drawStill(t);
     if (t.first) { const c = t.first; t.first = ''; runCommand(t, c); }
   } else if (p[0] === 'C') {
     if (t.state === 'busy') return;                    // several pasted lines run as one block
     t.run = addBlock(t, t.sent || ''); t.sent = null; t.state = 'busy'; t.used = 1; t.bg = null;
     t.feed.append(t.live); t.live.classList.remove('idle'); toEnd(t);
     title(t, t.run.command.split('\n')[0].slice(0, 60) || t.title);
-    if (t === cur) { refresh(); if (mayFocus()) t.term.focus(); }
+    if (t === cur) { refresh(); if (mayFocus()) t.term.focus(); } else drawStill(t);
   } else if (p[0] === 'D') {
     let b = t.run; t.run = null;
     const y = buf.baseY + buf.cursorY, upTo = y + (buf.cursorX ? 1 : 0);
@@ -328,6 +336,7 @@ function onAi(id, kind, text) {
     if (a.text) t.history.push({ role: 'assistant', text: a.text }); else t.history.pop();
   }
   if (t.inBox) drawInFeed(t, a);
+  if (kind === 'done' && t.inBox) { t.log.push(a); saveChat(t); }
   if (t === cur) drawAnswer();
 }
 function drawInFeed(t, a) { const end = atEnd(t); a.el.replaceChildren(drawTurn(a)); if (end) toEnd(t); if (t === cur) refreshInsert(); }
@@ -408,7 +417,7 @@ const save = () => bridge.saveSettings(JSON.stringify(prefs));
 document.addEventListener('keydown', e => {
   if (e.target.closest('.screen')) return;
   if (pal || document.querySelector('.popup')) return;
-  if (shortcut(e)) return;
+  if (shortcut(e, !!e.target.closest('#side,#view'))) return;
   if (setOpen && e.key === 'Escape') return closeSettings();
   if (!setOpen && cur && cur.inBox && e.target === document.body && e.key.length === 1 && !e.ctrlKey && !e.altKey) $('ask').focus();   // typing always lands in the box
 });
@@ -469,7 +478,7 @@ $('pq').onkeydown = e => {
 $('palette').onmousedown = e => { if (e.target === $('palette')) closePalette(); };
 
 // ── the box ─────────────────────────────────────────────────────────────────────────────────────────────────────
-const box = $('ask');
+const box = $('ask'); box.addEventListener('scroll', () => { $('ghost').scrollTop = box.scrollTop; });
 let menu = null, past = null, cmds = [];
 const SLASH = { new: 'Start a new conversation', clear: 'Clear the screen', model: 'Switch model: /model sonnet', agent: 'Hand a job to the agent: /agent fix the tests',
   plan: 'Plan only: the agent looks and plans, and changes nothing until you start it', compact: 'Shorten a long conversation (Claude)', cli: 'Open Claude Code or Codex itself in a new tab', settings: 'Open the settings',
@@ -517,8 +526,8 @@ function refresh() {
   $('line').classList.toggle('long', t.inBox && (opt('promptOwnLine') || $('prompt').textContent.length * opt('fontSize') * .6 > $('line').clientWidth * .4));   // long folder: type on the next line
   $('chips').replaceChildren(...chips); $('chips').hidden = !chips.length;
   box.style.height = 'auto'; box.style.height = Math.min(box.scrollHeight, 190) + 'px';
-  const hint = opt('suggest') && t.inBox && mode === 'cmd' && !menu && v.length > 1 && !v.includes('\n') && box.selectionStart === v.length ? [...cmds].reverse().find(c => c.startsWith(v) && c !== v && !c.includes('\n')) : null;
-  t.hint = hint || ''; $('ghost').replaceChildren(el('span', 'typed', v), hint ? hint.slice(v.length) : '');
+  const hint = opt('suggest') && !(vimOn() && vim.mode !== 'insert') && t.inBox && mode === 'cmd' && !menu && v.length > 1 && !v.includes('\n') && box.selectionStart === v.length ? [...cmds].reverse().find(c => c.startsWith(v) && c !== v && !c.includes('\n')) : null;
+  t.hint = hint || ''; drawInput(t, v, mode, hint);
   layout();
 }
 const filesIn = v => [...v.matchAll(/(?:^|\s)@((?:\\.|[^\s\\])+)/g)].map(m => m[1].replace(/\\(.)/g, '$1'));
@@ -549,11 +558,11 @@ function submit() {
 }
 function slash(t, name, rest) {
   if (name === 'clear') clearFeed(t);
-  else if (name === 'new') { stop(); if (t.ask === 'agent') agentEnd(t, t.answer, { stopped: true }); agentClose(t); t.plan = false; t.history = []; t.turns = []; t.answer = t.ask ? t.answer : null; note(t, 'New conversation. Earlier questions are forgotten.'); }
+  else if (name === 'new') { stop(); if (t.ask === 'agent') agentEnd(t, t.answer, { stopped: true }); agentClose(t); t.plan = false; forgetChat(t); t.history = []; t.turns = []; t.answer = t.ask ? t.answer : null; note(t, 'New conversation. Earlier questions are forgotten.'); }
   else if (name === 'agent') { if (!agentful(t)) startAgent(rest); else if (rest) agentAsk(rest, { blocks: [], files: filesIn(rest) }); else { t.lock = 'chat'; refresh(); box.focus(); } }
   else if (name === 'cli') startAgent(rest);
   else if (name === 'settings') openSettings();
-  else if (name === 'plan') { if (!agentful(t)) return note(t, 'Plan only needs the agent, with Claude or Ollama.'); setPlan(t, !t.plan); if (rest) agentAsk(rest, { files: filesIn(rest) }); }
+  else if (name === 'plan') { if (!agentful(t)) return note(t, 'Plan only needs the agent. Turn it on in Settings → Agent.'); setPlan(t, !t.plan); if (rest) agentAsk(rest, { files: filesIn(rest) }); }
   else if (name === 'compact') { if (t.ag && t.ag.provider === 'claude') agentAsk('/compact', {}, true); else note(t, 'There is no Claude conversation to shorten yet.'); }
   else if (name === 'autochat') { put('autoChat', !opt('autoChat')); note(t, opt('autoChat') ? 'Sentences are treated as chat.' : 'Everything is a command, unless you press Ctrl+I or start with #.'); }
   else if (name === 'classic') { put('classic', !opt('classic')); note(t, opt('classic') ? 'New tabs use the shell’s own prompt.' : 'New tabs use this box.'); }
@@ -624,7 +633,9 @@ box.onkeydown = e => {
     if (k === 'Enter') { stopIt(); return choose(); }
     if (k === 'Escape') { stopIt(); return closeMenu(); }
   }
-  if (k === 'Enter' && !e.shiftKey && !e.ctrlKey && !e.altKey) { stopIt(); submit(); }
+  if (e.altKey && k.startsWith('Arrow')) return;      // moves between panes
+  if (vimKey(e)) return stopIt();
+  if (k === 'Enter' && !e.shiftKey && !e.ctrlKey && !e.altKey) { stopIt(); submit(); if (!box.value && vim.mode !== 'insert') { vim.mode = 'insert'; refresh(); } }
   else if (k === 'Escape') { stopIt(); if (t.pending && !box.value) decide(t, false); else if (t.inBox) { t.lock = null; refresh(); if (t.state === 'busy') t.term.focus(); } else backToPrompt(); }
   else if (!t.inBox) { if (k === '#' && !box.value) { stopIt(); t.typed = true; bridge.write(t.id, '#'); t.term.focus(); } }
   else if (k === 'Tab') { stopIt(); tab(); }

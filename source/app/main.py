@@ -24,11 +24,13 @@ from PyQt6.QtWidgets import QApplication, QInputDialog, QMainWindow, QMessageBox
 
 import agent
 import completion
+import project
 import providers
+import store
 from pty_session import PtySession
 
 NAME = "Claude Terminal"
-VERSION = "0.4.1"
+VERSION = "0.5"
 HERE = Path(__file__).resolve().parent
 CONFIG = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "claude-terminal" / "settings.json"
 
@@ -52,6 +54,7 @@ class Bridge(QObject):
     models = pyqtSignal(str)
     completed = pyqtSignal(int, str, str)
     agentEvent = pyqtSignal(int, str)
+    ran = pyqtSignal(int, str)
 
     def __init__(self, window):
         super().__init__(window)
@@ -60,6 +63,7 @@ class Bridge(QObject):
         self.asks: dict[int, providers.Ask] = {}
         self.agents: dict[int, agent.Agent] = {}
         self.closing = False
+        self.edited = False
         self.prefs: dict = {}
         self._load()
         self._next = 0
@@ -136,8 +140,7 @@ class Bridge(QObject):
             QDesktopServices.openUrl(QUrl.fromLocalFile(str(target)))
 
     @pyqtSlot(float, float)
-    def look(self, opacity: float, zoom: float) -> None:
-        self.window_.setWindowOpacity(min(1.0, max(0.3, opacity)))
+    def look(self, opacity: float, zoom: float) -> None:   # opacity is done by the page: its background is see-through
         self.window_.view.setZoomFactor(min(2.0, max(0.5, zoom)))
 
     @pyqtSlot()
@@ -267,6 +270,34 @@ class Bridge(QObject):
         if a := self.asks.get(i):
             a.stop()
 
+    @pyqtSlot(bool)
+    def unsaved(self, on: bool) -> None:
+        self.edited = on
+
+    # side panels and saved conversations: answered from a background thread
+    @pyqtSlot(int, str, str)
+    def call(self, n: int, what: str, text: str) -> None:
+        jobs = {"changes": project.changes, "diff": project.diff, "stage": project.stage, "unstage": project.unstage, "discard": project.discard, "commit": project.commit,
+                "files": project.files, "read": project.read, "write": project.write,
+                "chats": store.listing, "chatSave": store.save, "chatLoad": store.load, "chatDelete": store.delete, "chatClear": store.clear}
+        args = json.loads(text)
+
+        def work():
+            try:
+                out = {"ok": jobs[what](*args)}
+            except (project.Problem, OSError, ValueError, KeyError) as e:
+                out = {"error": str(e) or type(e).__name__}
+            try:
+                self.ran.emit(n, json.dumps(out))
+            except RuntimeError:
+                pass
+        threading.Thread(target=work, daemon=what not in ("chatSave", "write", "commit")).start()
+
+    @pyqtSlot(str)
+    def openPath(self, path: str) -> None:
+        if os.path.exists(path):
+            QDesktopServices.openUrl(QUrl.fromLocalFile(path))
+
     # the agent in the conversation
     @pyqtSlot(str, result=str)
     def agentStart(self, text: str) -> str:
@@ -277,7 +308,7 @@ class Bridge(QObject):
             if servers and o["provider"] == "claude":
                 mcp = CONFIG.with_name("mcp.json")
                 self._store(mcp, {"mcpServers": servers})
-            self.agents[i] = agent.start(o["provider"], o["model"], o["cwd"], lambda: self.prefs, lambda ev, i=i: self._agent(i, ev), plan=bool(o.get("plan")), mcp=mcp)
+            self.agents[i] = agent.start(o["provider"], o["model"], o["cwd"], lambda: self.prefs, lambda ev, i=i: self._agent(i, ev), plan=bool(o.get("plan")), mcp=mcp, resume=str(o.get("resume") or ""))
         except (OSError, providers.AskError) as e:
             return json.dumps({"error": str(e)})
         return json.dumps({"id": i})
@@ -297,11 +328,12 @@ class Bridge(QObject):
             return "The agent has ended. Ask again to start a new one."
         ctx = o.get("context", {})
         try:
-            prompt = o["question"] if o.get("bare") else providers.build_prompt(o.get("history", []), o["question"], ctx)
+            prompt = o["question"] if o.get("bare") else providers.build_prompt([] if o.get("resume") else o.get("history", []), o["question"], ctx)
+            fresh = providers.build_prompt(o.get("history", []), o["question"], ctx) if o.get("resume") else ""
         except providers.AskError as e:
             return str(e)
         a.cwd = ctx.get("cwd") or a.cwd
-        a.say(prompt)
+        a.say(prompt, fresh)
         return ""
 
     @pyqtSlot(int, str, str)
@@ -383,6 +415,7 @@ class Page(QWebEnginePage):
 class Window(QMainWindow):
     def __init__(self):
         super().__init__()
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)      # the page paints the background, as see-through as you set it
         self.setWindowTitle(NAME)
         self.resize(1100, 720)
         self.view = QWebEngineView(self)
@@ -392,7 +425,7 @@ class Window(QMainWindow):
         s = self.page.settings()
         s.setAttribute(QWebEngineSettings.WebAttribute.LocalContentCanAccessRemoteUrls, False)
         self.bridge = Bridge(self)
-        self.page.setBackgroundColor(QColor("#000000"))
+        self.page.setBackgroundColor(QColor(0, 0, 0, 0))
         try:
             w, h, big = self.bridge.state().get("window") or (1100, 720, False)
             self.resize(max(480, int(w)), max(320, int(h)))
@@ -419,6 +452,8 @@ class Window(QMainWindow):
     def closeEvent(self, e):
         n = sum(s.busy() for s in self.bridge.tabs.values())
         if n and self.bridge.prefs.get("warnClose", True) and not self.ask_close(f"{n} tab{'s are' if n > 1 else ' is'} still running something. Close anyway?"):
+            return e.ignore()
+        if self.bridge.edited and not self.ask_close("The open file has changes you haven't saved. Close anyway?"):
             return e.ignore()
         self.bridge.keep(window=[self.width(), self.height(), self.isMaximized()])
         self.bridge.closing = True

@@ -4,8 +4,9 @@ const ALWAYS_ASK = ['rm', 'sudo', 'dd', 'mkfs', 'shred', 'shutdown', 'reboot', '
 const DEF = {
   theme: 'midnight', custom: { bg: '#101418', text: '#e6e6e6', accent: '#5aa9e6' }, opacity: 100, zoom: 100, font: '', fontSize: 14, lineHeight: 1.35, inputAt: 'flow', promptWho: true, promptDir: true, promptGit: true,
   promptOwnLine: false, compact: false, dividers: true, jump: true, hints: true, cursor: 'block', blink: true, vertical: false, closeSide: 'right', dots: true,
-  head: { search: 'right', agents: 'right', themes: 'off', gear: 'right' }, restore: true, warnClose: true, newDir: 'same', newPlace: 'end', suggest: true, copySelect: false, rightClick: 'menu', scrollback: 10000, bell: false,
+  head: { files: 'left', agents: 'left', search: 'right', changes: 'right', themes: 'off', gear: 'right' }, restore: true, warnClose: true, newDir: 'same', newPlace: 'end', suggest: true, copySelect: false, rightClick: 'menu', scrollback: 10000, bell: false,
   notifyLong: true, notifySecs: 20, notifyAsk: true, notifyAgent: true, saved: [], keys: {}, redact: true, redactPatterns: [], autoChat: true, neverChat: [], agentMode: true, rules: [], sendFailed: true,
+  vim: false, colors: true, keepChats: true, dimPanes: true, focusMouse: false,
   agentCommands: 'ask', agentEdits: 'ask', agentWeb: 'ask', allowCommands: [], alwaysAsk: ALWAYS_ASK, claudeSettings: false, mcp: {}, classic: false, frame: false };
 const opt = k => prefs[k] === undefined ? DEF[k] : prefs[k];
 let info = {};
@@ -32,26 +33,29 @@ function themeOf(key) {
 const MONO = '"JetBrains Mono","Fira Code","DejaVu Sans Mono",monospace';
 function apply() {
   const th = themeOf(opt('theme')), s = document.documentElement.style, b = document.body.classList;
-  s.setProperty('--bg', th.bg); s.setProperty('--text', th.text); s.setProperty('--accent', th.accent); s.colorScheme = dark(th.bg) ? 'dark' : 'light';
+  s.setProperty('--bg', th.bg); s.setProperty('--win', th.bg + (opt('opacity') < 100 ? Math.round(opt('opacity') * 2.55).toString(16).padStart(2, '0') : '')); s.setProperty('--text', th.text); s.setProperty('--accent', th.accent); s.colorScheme = dark(th.bg) ? 'dark' : 'light';
   th.pal.forEach((c, i) => s.setProperty('--c' + i, c));
-  THEME = { background: th.bg, foreground: th.text, cursor: th.accent, cursorAccent: th.bg, selectionBackground: th.accent + '55' };
+  THEME = { background: th.bg + '00', foreground: th.text, cursor: th.accent, cursorAccent: th.bg, selectionBackground: th.accent + '55' };
   ['black', 'red', 'green', 'yellow', 'blue', 'magenta', 'cyan', 'white'].forEach((n, i) => { THEME[n] = th.pal[i]; THEME['bright' + n[0].toUpperCase() + n.slice(1)] = th.pal[i + 8]; });
   const font = opt('font') ? `"${opt('font').replace(/["\\]/g, '')}",${MONO}` : MONO;
   s.setProperty('--mono', font); s.setProperty('--fs', opt('fontSize') + 'px'); s.setProperty('--lh', opt('lineHeight'));
-  b.toggle('bottom', opt('inputAt') === 'bottom'); b.toggle('compact', opt('compact')); b.toggle('nolines', !opt('dividers')); b.toggle('vertical', opt('vertical')); b.toggle('closeleft', opt('closeSide') === 'left'); b.toggle('nodots', !opt('dots'));
+  b.toggle('bottom', opt('inputAt') === 'bottom'); b.toggle('compact', opt('compact')); b.toggle('nolines', !opt('dividers')); b.toggle('vertical', opt('vertical')); b.toggle('closeleft', opt('closeSide') === 'left'); b.toggle('nodots', !opt('dots')); b.toggle('dimpanes', opt('dimPanes'));
   for (const t of tabs.values()) Object.assign(t.term.options, termLook());
   const hint = (n, k) => { const d = el('div'); d.append(el('span', '', n), ...(k ? k.split(/\+(?!$)/) : ['–']).map(x => el('kbd', '', x))); return d; };
   $('hints').replaceChildren(hint('Command palette', keyOf('palette')), hint('Search commands', keyOf('search')), hint('Switch to the agent', keyOf('mode')), hint('Settings', keyOf('settings')), hint('Slash commands', '/'));
   bridge.look(opt('opacity') / 100, opt('zoom') / 100); header();
-  if (cur) { refresh(); size(cur); }
+  if (cur) { refresh(); for (const t of panesOf(cur.g)) { drawStill(t); size(t); } }
 }
 const termLook = () => ({ theme: THEME, fontSize: opt('fontSize'), fontFamily: getComputedStyle(document.documentElement).getPropertyValue('--mono') || MONO, cursorStyle: opt('cursor'), cursorBlink: opt('blink'), scrollback: opt('scrollback') });
 
 // ── shortcuts: id, name, keys, action. box: only while you're not inside a running program ───────────────────────
 const inBox = f => () => { if (cur && cur.inBox) f(); };
 const ACTIONS = [
-  ['newTab', 'New tab', 'Ctrl+Shift+T', () => openTab()], ['closeTab', 'Close tab', 'Ctrl+Shift+W', () => setOpen ? closeSettings() : cur && closeTab(cur)],
+  ['newTab', 'New tab', 'Ctrl+Shift+T', () => openTab()], ['closeTab', 'Close pane or tab', 'Ctrl+Shift+W', () => setOpen ? closeSettings() : cur && closeTab(cur)],
   ['reopen', 'Reopen closed tab', 'Ctrl+Shift+Z', () => reopen()], ['nextTab', 'Next tab', 'Ctrl+Tab', () => step(1)], ['prevTab', 'Previous tab', 'Ctrl+Shift+Tab', () => step(-1)],
+  ['splitRight', 'Split to the right', 'Ctrl+Shift+D', () => splitPane(cur, 'row')], ['splitDown', 'Split downward', 'Ctrl+Shift+E', () => splitPane(cur, 'col')], ['zoomPane', 'Make this pane big, and back', 'Ctrl+Shift+Enter', () => zoomPane()],
+  ...['Left', 'Right', 'Up', 'Down'].map(d => ['go' + d, `Go to the pane ${{ Left: 'on the left', Right: 'on the right', Up: 'above', Down: 'below' }[d]}`, 'Alt+Arrow' + d, () => goPane(d.toLowerCase())]),
+  ['files', 'Files', 'Ctrl+Shift+F', () => !setOpen && toggleLeft('files')], ['chats', 'Conversations', 'Ctrl+Shift+H', () => !setOpen && toggleLeft('agents')], ['changes', 'Git changes', 'Ctrl+Shift+G', () => !setOpen && toggleRight('changes')],
   ['palette', 'Command palette', 'Ctrl+Shift+P', () => openPalette()], ['settings', 'Settings', 'Ctrl+,', () => openSettings()], ['keysPage', 'Keyboard shortcuts', 'Ctrl+/', () => openSettings('keys'), 'box'],
   ['search', 'Search earlier commands', 'Ctrl+R', inBox(() => searchHistory()), 'box'], ['mode', 'Switch between command and agent', 'Ctrl+I', () => switchMode(), 'box'],
   ['approve', 'Say yes to the agent', 'Ctrl+Enter', () => { if (cur && !decide(cur, true)) submit(); }, 'box'], ['clear', 'Clear the screen', 'Ctrl+L', inBox(() => clearFeed(cur)), 'box'],
@@ -104,8 +108,9 @@ const under = (b, items, right) => { const r = b.getBoundingClientRect(); popup(
 const act = (id, text) => { const a = ACTIONS.find(x => x.id === id); return { text: text || a.name, hint: keyOf(id), run: a.run }; };
 
 // ── the header bar ──────────────────────────────────────────────────────────────────────────────────────────────
-const HEAD = { search: ['Search', 'M10.5 10.5 14 14M11.5 7a4.5 4.5 0 1 1-9 0 4.5 4.5 0 0 1 9 0Z', b => openPalette()],
-  agents: ['Conversations', 'M3 3.5h10v7H7.5L4.5 13v-2.5H3z', b => under(b, conversations(), true)],
+const HEAD = { files: ['Files', 'M2.5 4h4l1.5 1.8h5.5v6.7h-11z', () => toggleLeft('files')], changes: ['Git changes', 'M5 3v10M5 9.5c4 0 6-1 6-4M5 3m-1.4 0a1.4 1.4 0 1 0 2.8 0 1.4 1.4 0 1 0-2.8 0M3.6 13a1.4 1.4 0 1 0 2.8 0 1.4 1.4 0 1 0-2.8 0M9.6 4.2a1.4 1.4 0 1 0 2.8 0 1.4 1.4 0 1 0-2.8 0', () => toggleRight('changes')],
+  search: ['Search', 'M10.5 10.5 14 14M11.5 7a4.5 4.5 0 1 1-9 0 4.5 4.5 0 0 1 9 0Z', b => openPalette()],
+  agents: ['Conversations', 'M3 3.5h10v7H7.5L4.5 13v-2.5H3z', () => toggleLeft('agents')],
   themes: ['Themes', 'M8 2.5a5.5 5.5 0 1 0 0 11zM8 2.5a5.5 5.5 0 0 1 0 11', b => under(b, Object.keys(THEMES).concat('custom').map(k => ({ text: themeOf(k).name, on: opt('theme') === k, run: () => put('theme', k) })), true)],
   gear: ['Settings', 'M2.5 5h6m3 0h2M2.5 11h2m3 0h6M10 3.5v3M6 9.5v3', b => openSettings()] };
 function header() {
@@ -115,16 +120,12 @@ function header() {
     const b = el('button', 'ic'), svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg'), p = document.createElementNS('http://www.w3.org/2000/svg', 'path');
     svg.setAttribute('viewBox', '0 0 16 16'); p.setAttribute('d', d); svg.append(p); b.append(svg); b.title = name; b.id = 'h-' + k; b.onclick = () => run(b); $(side === 'left' ? 'hl' : 'hr').append(b);
   }
+  for (const [k, on] of [['files', left === 'files'], ['agents', left === 'agents'], ['changes', right === 'changes']]) if ($('h-' + k)) $('h-' + k).classList.toggle('on', on);
   $('me').textContent = (info.user || '?')[0].toUpperCase(); dot();
 }
 function dot(t) {                       // on the tab and the conversations button: orange needs you, moving works, red failed
-  for (const o of t ? [t] : tabs.values()) if (o.head) { const s = o.pending ? 'needs' : o.ask ? 'works' : o.unseen ? (o.failed ? 'bad' : 'new') : ''; o.head.dataset.dot = s; }
+  for (const g of new Set((t ? [t] : [...tabs.values()]).map(o => o.g))) { const l = panesOf(g), n = l.find(o => o.unseen); g.head.dataset.dot = l.some(o => o.pending) ? 'needs' : l.some(o => o.ask) ? 'works' : n ? (n.failed ? 'bad' : 'new') : ''; }
   const b = $('h-agents'); if (b) b.dataset.dot = [...tabs.values()].some(o => o.pending) ? 'needs' : [...tabs.values()].some(o => o.ask) ? 'works' : '';
-}
-function conversations() {
-  const l = [...tabs.values()].filter(t => t.turns.length).map(t => ({ text: t.turns[t.turns.length - 1].question.slice(0, 48) || t.label.textContent, hint: t.pending ? 'needs your OK' : t.ask ? 'working' : t.failed ? 'failed' : 'done', on: t === cur, run: () => show(t) }));
-  const use = limits ? [['five_hour', '5 hours'], ['seven_day', '7 days']].filter(([k]) => limits[k] && limits[k].used != null).map(([k, n]) => ({ text: `Claude plan, ${n}: ${Math.round(limits[k].used * 100)}% used` })) : [];
-  return [...(l.length ? l : [{ text: 'No conversations yet' }]), null, ...use, ...(use.length ? [null] : []), { text: 'New conversation', hint: '/new', off: !cur || !cur.inBox, run: () => slash(cur, 'new', '') }, { text: 'Agent settings', run: () => openSettings('agent') }];
 }
 function newMenu() {
   const cli = p => { const f = found.find(x => x.provider === p); return { text: `${p === 'claude' ? 'Claude Code' : 'Codex'} in its own tab`, hint: f && f.note, off: !f || !!f.note, run: () => openTab({ provider: p, model: 'default', key: p + ':default', prompt: '' }) }; };
@@ -134,9 +135,9 @@ const meMenu = () => [{ text: `${info.user}@${info.host}` }, null, act('settings
   { text: 'Help', run: () => cur && slash(cur, 'help', '') }, { text: 'About', run: () => openSettings('about') }, null, { text: 'Quit', run: () => bridge.windowDo('close') }];
 function tabMenu(t) {
   const name = v => { t.name = v; title(t, t.auto || t.title); saveTabs(); };
-  return [{ text: 'Rename', run: () => rename(t) }, { text: 'Use automatic name', off: !t.name, run: () => name('') }, { text: 'Duplicate', off: !!t.agent, run: () => openTab(null, { cwd: t.place.cwd }) }, null,
+  return [{ text: 'Rename', run: () => rename(t) }, { text: 'Use automatic name', off: !t.name, run: () => name('') }, { text: 'Duplicate', off: !!t.agent, run: () => openTab(null, { cwd: t.place.cwd }) }, { ...act('splitRight'), run: () => { show(t); splitPane(t, 'row'); } }, { ...act('splitDown'), run: () => { show(t); splitPane(t, 'col'); } }, null,
     ...[['', 'No color'], ['1', 'Red'], ['2', 'Green'], ['3', 'Yellow'], ['4', 'Blue'], ['5', 'Purple']].map(([c, n]) => ({ text: n, on: (t.color || '') === c, run: () => { t.color = c; tint(t); saveTabs(); } })), null,
-    { text: 'Close', run: () => closeTab(t) }, { text: 'Close the others', off: tabs.size < 2, run: () => { for (const o of [...tabs.values()]) if (o !== t) closeTab(o); } }];
+    { text: 'Close', run: () => closeGroup(t.g) }, { text: 'Close the others', off: heads().filter(h => h.g).length < 2, run: () => { for (const h of heads()) if (h.g && h.g !== t.g) closeGroup(h.g); } }];
 }
 const tint = t => { t.head.style.setProperty('--tint', t.color ? `var(--c${t.color})` : 'transparent'); };
 function rename(t) {
@@ -149,13 +150,13 @@ function feedMenu(e) {                   // right click
   return [{ text: 'Copy', hint: keyOf('copy'), off: !s, run: () => bridge.copy(s) }, { ...act('paste') }, { text: 'Ask about the selection', off: !s || !t.inBox, run: () => { fill('What does this mean?\n' + s.slice(0, 4000), 'chat'); box.setSelectionRange(0, 20); } },
     ...(b ? [null, { text: 'Copy command', run: () => bridge.copy(b.command) }, { text: 'Copy output', run: () => bridge.copy(outputOf(t, b)) }, { text: t.attached.has(b) ? 'Don’t attach' : 'Attach to your next question', run: () => b.pick(!t.attached.has(b)) },
       { text: 'Run again', hint: 'fills the input', run: () => fill(b.command, 'cmd') }, { text: 'Save this command', run: () => { put('saved', [...opt('saved'), { name: b.command.split('\n')[0].slice(0, 50), command: b.command }]); openSettings('saved'); } }] : []),
-    null, act('clear'), act('settings')];
+    null, act('splitRight'), act('splitDown'), ...(panesOf(t.g).length > 1 ? [act('zoomPane'), act('closeTab', 'Close this pane')] : []), null, act('clear'), act('settings')];
 }
 function useSaved(s) { if (!cur || !cur.inBox) return; if (setOpen) closeSettings(); fill(s.command, 'cmd'); const m = /\{\{.*?\}\}/.exec(s.command); if (m) box.setSelectionRange(m.index, m.index + m[0].length); }
 
 // ── saved and closed tabs ───────────────────────────────────────────────────────────────────────────────────────
 const closed = []; let saveSoon = 0;
-function saveTabs() { clearTimeout(saveSoon); saveSoon = setTimeout(() => bridge.saveTabs(JSON.stringify(heads().map(h => h.tab).filter(t => t && !t.agent && t.place.cwd).map(t => ({ cwd: t.place.cwd, name: t.name || '', color: t.color || '' })))), 300); }
+function saveTabs() { clearTimeout(saveSoon); saveSoon = setTimeout(() => bridge.saveTabs(JSON.stringify(heads().filter(h => h.g).map(h => [h.g, treeOf(h.g.root.firstElementChild)]).filter(x => x[1]).map(([g, n]) => ({ ...(n.kids ? { layout: n } : n), name: g.name || '', color: g.color || '' })))), 300); }
 function reopen() { const s = closed.pop(); if (s) openTab(null, s); }
 
 // ── the settings page ───────────────────────────────────────────────────────────────────────────────────────────
@@ -166,8 +167,9 @@ const PAGES = [
   ['look', 'Appearance', '', () => [
     'Size', num('zoom', 'Text and icon size', 70, 200, 5, 'Makes the whole app bigger or smaller: text, icons, buttons and menus. Changes when you let go.', '%'), num('fontSize', 'Terminal text only', 8, 28, 1, 'Commands and their output. Also Ctrl + and Ctrl -.', 'px'),
     'Theme', own('Theme', themeCards), ...(opt('theme') === 'custom' ? [own('Custom colors', customColors)] : []),
-    'Window', num('opacity', 'Window opacity', 30, 100, 5, 'Needs a desktop with transparency effects.', '%'), yes('frame', 'Use the system’s title bar', 'Changes the next time you start the app.'),
+    'Window', num('opacity', 'Background opacity', 20, 100, 5, 'Lower lets your desktop show through. Text stays solid.', '%'), yes('frame', 'Use the system’s title bar', 'Changes the next time you start the app.'),
     'Input', sel('inputAt', 'Input position', { flow: 'Follows the output down', bottom: 'Always at the bottom' }), yes('promptWho', 'Show user and computer name'), yes('promptDir', 'Show the folder'), yes('promptGit', 'Show the git branch'), yes('promptOwnLine', 'Type on the line below the prompt'),
+    'Panes', yes('dimPanes', 'Dim the panes you’re not using'), yes('focusMouse', 'Pane under the mouse gets the keyboard'),
     'Blocks', yes('compact', 'Compact mode', 'Less space between commands.'), yes('dividers', 'Lines between blocks'), yes('jump', 'Button to jump to the newest output'), yes('hints', 'Shortcut hints in an empty tab'),
     'Text', sel('font', 'Terminal font', { '': 'Default', ...Object.fromEntries((info.fonts || []).map(f => [f, f])) }), num('lineHeight', 'Line height of finished output', 1, 2, .05),
     'Cursor', sel('cursor', 'Cursor in running programs', { block: 'Block', bar: 'Bar', underline: 'Underline' }), yes('blink', 'Blinking cursor'),
@@ -176,17 +178,17 @@ const PAGES = [
     own('Your initial', () => el('span', 'dim', 'Always there, so you can always reach the settings'))]],
   ['features', 'Features', '', () => [
     'Session', yes('restore', 'Reopen your tabs when the app starts', 'Folders, names and colors. Not the output.'), sel('newDir', 'New tabs start in', { same: 'The current tab’s folder', home: 'Your home folder' }), sel('newPlace', 'New tabs open', { end: 'At the end', next: 'Next to the current tab' }), yes('warnClose', 'Ask before closing something that’s still running'),
-    'Input', yes('suggest', 'Grey suggestions from your history'), yes('classic', 'New tabs use the shell’s own prompt', 'Turns off blocks in one scroll and the agent for those tabs.'), yes('copySelect', 'Copy when you select text'), sel('rightClick', 'Right click', { menu: 'Opens a menu', paste: 'Pastes' }),
+    'Input', yes('colors', 'Color commands while you type', 'Red means the program wasn’t found.'), yes('vim', 'Vim keys in the input', 'Esc for normal mode. With an empty input, j and k walk through earlier commands.'), yes('suggest', 'Grey suggestions from your history'), yes('classic', 'New tabs use the shell’s own prompt', 'Turns off blocks in one scroll and the agent for those tabs.'), yes('copySelect', 'Copy when you select text'), sel('rightClick', 'Right click', { menu: 'Opens a menu', paste: 'Pastes' }),
     'Terminal', sel('scrollback', 'Lines kept per command', { 1000: '1,000', 10000: '10,000', 50000: '50,000', 100000: '100,000' }, 'More lines use more memory.'), yes('bell', 'Play the terminal bell'),
     'Notifications', yes('notifyLong', 'When a long command finishes', 'Only when you’re looking at something else.'), num('notifySecs', 'Long means at least', 5, 600, 5, '', 's'), yes('notifyAsk', 'When the agent needs your OK'), yes('notifyAgent', 'When the agent is done')]],
   ['keys', 'Keyboard shortcuts', '', () => ['Click a shortcut to change it', ...ACTIONS.map(a => own(a.name, () => keyButton(a), a.box ? 'Not while a program is running' : ''))]],
   ['saved', 'Saved commands', '', () => ['Also in the command palette and the + menu', own('', savedList)]],
   ['agent', 'Agent', 'Agents', () => [
-    'Models', own('Model for new tabs', modelChoice), yes('agentMode', 'Let the AI use tools', 'It can run commands and edit files, and asks first. Off: it only answers. Codex only answers here.'),
+    'Models', own('Model for new tabs', modelChoice), yes('agentMode', 'Let the AI use tools', 'It can run commands and edit files, and asks first. Off: it only answers.'),
     'Natural language', yes('autoChat', 'Notice sentences typed as commands'), lines('neverChat', 'Never treat as a sentence', 'Lines that start with these words are always commands. One per line.', 'note\nremind'),
     'Context', yes('sendFailed', 'Send the last failed command with your question', 'You always see it as a “sends:” label first.')]],
   ['perms', 'Permissions', 'Agents', () => [
-    'What the agent may do', sel('agentCommands', 'Run commands', { ask: 'Ask first', allow: 'Run without asking' }, 'Claude Code runs commands it knows are read-only, like ls, without asking, even with “Ask first”.'),
+    'What the agent may do', sel('agentCommands', 'Run commands', { ask: 'Ask first', allow: 'Run without asking' }, 'Harmless reading, like ls or cat inside the folder, never asks.'),
     sel('agentEdits', 'Change files', { ask: 'Ask first', allow: 'Change without asking' }, 'Only inside the current folder. Hidden files and anything outside always ask.'), sel('agentWeb', 'Use the web', { ask: 'Ask first', allow: 'Use without asking' }),
     'Commands', lines('allowCommands', 'Run without asking', 'One per line, * matches anything. Commands with ; | & > or $ in them still ask.', 'npm test*\ngit status'), lines('alwaysAsk', 'Always ask', 'Asks whenever a command contains one of these. A safety net, not a guarantee.'),
     'Claude Code', yes('claudeSettings', 'Also use my Claude Code settings', 'Your CLAUDE.md files, MCP servers, hooks and allow rules. Those rules can let things run without asking here. Applies to new conversations.')]],
@@ -194,6 +196,7 @@ const PAGES = [
   ['rules', 'Rules', 'Agents', () => ['What the agent should always know', lines('rules', 'Your rules', 'One per line. They go along with every new conversation.', 'Use pnpm, not npm\nExplain things simply')]],
   ['cli', 'AI programs', 'Agents', () => ['Found on this computer', ...found.map(p => own(p.label, () => program(p), p.note || (p.provider === 'ollama' ? p.models.length + ' models' : 'Logged in'))), own('', () => button('Check again', () => { bridge.findModels(); }))]],
   ['privacy', 'Privacy', '', () => ['What leaves this computer', own('', () => prosebox('Claude and Codex questions go to Anthropic and OpenAI through your own logins. Ollama models run on this computer, except ones with “cloud” in the name.\n\nThe agent can also read files and command output in your folders while it works; the secret filter below does not cover those.\n\nAPI keys are never used: they are removed before any AI program starts. This app has no accounts and collects nothing.')),
+    'Conversations', yes('keepChats', 'Save conversations', 'On this computer, with the command output in them, so you can go on later. Claude Code and Codex keep their own copy to continue from.'), own('Delete all saved conversations', () => { const b = button('Delete all', () => { if (b.dataset.sure) call('chatClear').then(() => { b.textContent = 'Deleted'; b.disabled = true; if (left === 'agents') drawChats(); }); else { b.dataset.sure = 1; b.textContent = 'Click again to delete'; } }); return b; }, 'The copies here. Not the ones Claude Code and Codex keep.'),
     'Secrets', yes('redact', 'Take out secrets before sending', 'Keys, tokens and passwords of well-known shapes, in attached commands and @files.'), lines('redactPatterns', 'Also take out', 'Regular expressions, one per line.', 'ACME-\\d{6}')]],
   ['about', 'About', '', () => ['Claude Terminal ' + (info.version || ''), own('', () => prosebox(`A terminal with your own AI subscriptions.\n\nSettings file: ${info.config}\nApp folder: ${info.app}`)), own('', () => { const d = el('div', 'btns'); d.append(button('Open settings file', () => bridge.openFile('settings')), button('Open app folder', () => bridge.openFile('app')), button('Reset all settings', e => { if (e.target.dataset.sure) { for (const k of Object.keys(prefs)) if (!['saved', 'model', 'extra'].includes(k)) delete prefs[k]; save(); apply(); drawSettings(); } else { e.target.dataset.sure = 1; e.target.textContent = 'Click again to reset (keeps saved commands)'; } })); return d; })]]];
 
