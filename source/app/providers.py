@@ -53,8 +53,18 @@ def read_file(f: Path) -> str:
     return data[:60_000].decode("utf-8", "replace") + ("\n[... the rest is left out ...]" if len(data) > 60_000 else "")
 
 
+PRIVACY = {"redact": True, "patterns": []}      # from the settings
+
+
 def redact(text: str) -> str:
     """Takes out secrets of well-known shapes. A safety net, not a guarantee."""
+    if not PRIVACY["redact"]:
+        return text
+    for p in PRIVACY["patterns"]:
+        try:
+            text = re.sub(p, "[removed]", text)
+        except re.error:
+            pass        # the settings page says so when a pattern is wrong
     for pat, rep in _SECRETS:
         text = pat.sub(rep, text)
     return text

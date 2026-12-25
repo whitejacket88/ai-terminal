@@ -6,25 +6,29 @@ import json
 import os
 import getpass
 import secrets
+import shutil
 import signal
 import socket
+import subprocess
 import sys
 import threading
 from pathlib import Path
 
 from PyQt6 import sip
 from PyQt6.QtCore import QObject, Qt, QTimer, QUrl, pyqtSignal, pyqtSlot
-from PyQt6.QtGui import QColor
+from PyQt6.QtGui import QColor, QDesktopServices, QFontDatabase
 from PyQt6.QtWebChannel import QWebChannel
 from PyQt6.QtWebEngineCore import QWebEnginePage, QWebEngineSettings
 from PyQt6.QtWebEngineWidgets import QWebEngineView
 from PyQt6.QtWidgets import QApplication, QInputDialog, QMainWindow, QMessageBox
 
+import agent
 import completion
 import providers
 from pty_session import PtySession
 
 NAME = "Claude Terminal"
+VERSION = "0.4"
 HERE = Path(__file__).resolve().parent
 CONFIG = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "claude-terminal" / "settings.json"
 
@@ -47,12 +51,17 @@ class Bridge(QObject):
     ai = pyqtSignal(int, str, str)
     models = pyqtSignal(str)
     completed = pyqtSignal(int, str, str)
+    agentEvent = pyqtSignal(int, str)
 
     def __init__(self, window):
         super().__init__(window)
         self.window_ = window
         self.tabs: dict[int, PtySession] = {}
         self.asks: dict[int, providers.Ask] = {}
+        self.agents: dict[int, agent.Agent] = {}
+        self.closing = False
+        self.prefs: dict = {}
+        self._load()
         self._next = 0
 
     def _id(self) -> int:
@@ -62,17 +71,83 @@ class Bridge(QObject):
     # settings
     @pyqtSlot(result=str)
     def settings(self) -> str:
+        return json.dumps(self.prefs)
+
+    def _load(self) -> None:
         try:
-            return json.dumps(json.loads(CONFIG.read_text()))
-        except (OSError, ValueError):
-            return "{}"
+            p = json.loads(CONFIG.read_text())
+            self.prefs = p if isinstance(p, dict) else {}
+        except FileNotFoundError:
+            self.prefs = {}
+        except (OSError, ValueError):       # hand-edited and broken: keep it, start with the defaults
+            self.prefs = {}
+            try:
+                CONFIG.replace(CONFIG.with_suffix(".broken"))
+            except OSError:
+                pass
+        self._privacy()
+
+    def _privacy(self) -> None:
+        providers.PRIVACY.update(redact=self.prefs.get("redact", True), patterns=self.prefs.get("redactPatterns", []))
 
     @pyqtSlot(str)
     def saveSettings(self, text: str) -> None:
-        CONFIG.parent.mkdir(parents=True, exist_ok=True)
-        tmp = CONFIG.with_suffix(".tmp")
-        tmp.write_text(json.dumps(json.loads(text), indent=2))
-        tmp.replace(CONFIG)
+        self.prefs = json.loads(text)
+        self._privacy()
+        self._store(CONFIG, self.prefs)
+
+    @staticmethod
+    def _store(path: Path, data) -> None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".tmp")
+        with open(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f:    # rules and MCP settings can be private
+            json.dump(data, f, indent=2)
+        tmp.replace(path)
+
+    # what was open: tabs, and the window's size
+    def state(self) -> dict:
+        try:
+            s = json.loads(CONFIG.with_name("state.json").read_text())
+            return s if isinstance(s, dict) else {}
+        except (OSError, ValueError):
+            return {}
+
+    def keep(self, **more) -> None:
+        self._store(CONFIG.with_name("state.json"), {**self.state(), **more})
+
+    @pyqtSlot(result=str)
+    def savedTabs(self) -> str:
+        return json.dumps(self.state().get("tabs", []))
+
+    @pyqtSlot(str)
+    def saveTabs(self, text: str) -> None:
+        if not self.closing:
+            self.keep(tabs=json.loads(text))
+
+    @pyqtSlot(result=str)
+    def about(self) -> str:
+        return json.dumps({"version": VERSION, "user": getpass.getuser(), "host": socket.gethostname().split(".")[0], "config": str(CONFIG), "app": str(HERE.parent),
+                           "fonts": [f for f in QFontDatabase.families() if QFontDatabase.isFixedPitch(f)]})
+
+    @pyqtSlot(str)
+    def openFile(self, which: str) -> None:
+        target = {"settings": CONFIG, "app": HERE.parent}.get(which)
+        if target:
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(target)))
+
+    @pyqtSlot(float, float)
+    def look(self, opacity: float, zoom: float) -> None:
+        self.window_.setWindowOpacity(min(1.0, max(0.3, opacity)))
+        self.window_.view.setZoomFactor(min(2.0, max(0.5, zoom)))
+
+    @pyqtSlot()
+    def beep(self) -> None:
+        QApplication.beep()
+
+    @pyqtSlot(str, str)
+    def notify(self, title: str, body: str) -> None:
+        if shutil.which("notify-send"):
+            subprocess.Popen(["notify-send", "-a", NAME, "--", title, body[:200]], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
 
     # tabs
     @pyqtSlot(str, result=str)
@@ -80,7 +155,8 @@ class Bridge(QObject):
         """{cols, rows, from?: tab id, agent?: {provider, model, prompt}} -> {id, nonce} or {error}"""
         o = json.loads(text)
         src = self.tabs.get(o.get("from") or 0)
-        cwd = src.cwd() if src else str(Path.home())
+        cwd = o.get("cwd") or (src.cwd() if src else "")
+        cwd = cwd if os.path.isdir(cwd) else str(Path.home())
         nonce = secrets.token_hex(8)
         box = not o.get("agent") and not o.get("classic") and os.path.basename(os.environ.get("SHELL") or "bash") == "bash"
         try:
@@ -162,7 +238,7 @@ class Bridge(QObject):
 
     def _close(self, i: int) -> None:
         s = self.tabs.get(i)
-        if s and (not s.busy() or self.window_.ask_close("This tab is still running something. Close it anyway?")):
+        if s and (not s.busy() or not self.prefs.get("warnClose", True) or self.window_.ask_close("This tab is still running something. Close it anyway?")):
             s.close()
 
     # AI
@@ -190,6 +266,63 @@ class Bridge(QObject):
     def stopAsk(self, i: int) -> None:
         if a := self.asks.get(i):
             a.stop()
+
+    # the agent in the conversation
+    @pyqtSlot(str, result=str)
+    def agentStart(self, text: str) -> str:
+        o = json.loads(text)
+        i = self._id()
+        try:
+            servers, mcp = self.prefs.get("mcp") or {}, None
+            if servers and o["provider"] == "claude":
+                mcp = CONFIG.with_name("mcp.json")
+                self._store(mcp, {"mcpServers": servers})
+            self.agents[i] = agent.start(o["provider"], o["model"], o["cwd"], lambda: self.prefs, lambda ev, i=i: self._agent(i, ev), plan=bool(o.get("plan")), mcp=mcp)
+        except (OSError, providers.AskError) as e:
+            return json.dumps({"error": str(e)})
+        return json.dumps({"id": i})
+
+    def _agent(self, i: int, ev: dict) -> None:       # called from the agent's thread
+        if ev["t"] == "gone":
+            self.agents.pop(i, None)
+        try:
+            self.agentEvent.emit(i, json.dumps(ev))
+        except RuntimeError:
+            pass
+
+    @pyqtSlot(int, str, result=str)
+    def agentSay(self, i: int, text: str) -> str:
+        a, o = self.agents.get(i), json.loads(text)
+        if not a:
+            return "The agent has ended. Ask again to start a new one."
+        ctx = o.get("context", {})
+        try:
+            prompt = o["question"] if o.get("bare") else providers.build_prompt(o.get("history", []), o["question"], ctx)
+        except providers.AskError as e:
+            return str(e)
+        a.cwd = ctx.get("cwd") or a.cwd
+        a.say(prompt)
+        return ""
+
+    @pyqtSlot(int, str, str)
+    def agentAnswer(self, i: int, req: str, text: str) -> None:
+        if a := self.agents.get(i):
+            a.answer(req, json.loads(text))
+
+    @pyqtSlot(int, str, str)
+    def agentSet(self, i: int, what: str, value: str) -> None:
+        if a := self.agents.get(i):
+            a.set_model(value) if what == "model" else a.set_plan(value == "on")
+
+    @pyqtSlot(int)
+    def agentStop(self, i: int) -> None:
+        if a := self.agents.get(i):
+            a.stop()
+
+    @pyqtSlot(int)
+    def agentClose(self, i: int) -> None:
+        if a := self.agents.pop(i, None):
+            a.close()
 
     @pyqtSlot()
     def findModels(self) -> None:
@@ -260,7 +393,14 @@ class Window(QMainWindow):
         s.setAttribute(QWebEngineSettings.WebAttribute.LocalContentCanAccessRemoteUrls, False)
         self.bridge = Bridge(self)
         self.page.setBackgroundColor(QColor("#000000"))
-        if not json.loads(self.bridge.settings()).get("frame"):
+        try:
+            w, h, big = self.bridge.state().get("window") or (1100, 720, False)
+            self.resize(max(480, int(w)), max(320, int(h)))
+            if big:
+                self.setWindowState(Qt.WindowState.WindowMaximized)
+        except (TypeError, ValueError):
+            pass
+        if not self.bridge.prefs.get("frame"):
             self.setWindowFlag(Qt.WindowType.FramelessWindowHint)
         self.channel = QWebChannel(self.page)
         self.channel.registerObject("bridge", self.bridge)
@@ -278,10 +418,14 @@ class Window(QMainWindow):
 
     def closeEvent(self, e):
         n = sum(s.busy() for s in self.bridge.tabs.values())
-        if n and not self.ask_close(f"{n} tab{'s are' if n > 1 else ' is'} still running something. Close anyway?"):
+        if n and self.bridge.prefs.get("warnClose", True) and not self.ask_close(f"{n} tab{'s are' if n > 1 else ' is'} still running something. Close anyway?"):
             return e.ignore()
+        self.bridge.keep(window=[self.width(), self.height(), self.isMaximized()])
+        self.bridge.closing = True
         for a in list(self.bridge.asks.values()):
             a.stop()
+        for a in list(self.bridge.agents.values()):
+            a.close()
         for t in list(self.bridge.tabs.values()):
             t.close()
         e.accept()

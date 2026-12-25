@@ -15,7 +15,11 @@ Steps 1 to 5 below, except where noted: one box for commands and chat, blocks an
 attached blocks and `@file` with a label for what is sent, slash commands, Tab completion, history search and suggestions.
 Still open from those: `/plan` and `/compact`, attaching selected text, a file picker for `@` beyond Tab, a list of real lines the detection got wrong.
 Version 0.3: the look follows Warp's (black, typing on the prompt line, one top bar, hints in an empty tab, command palette on Ctrl+Shift+P).
-**Next: step 6.** `/classic` keeps the shell's own prompt available.
+Version 0.4: step 6 (agent in the conversation, with approvals, plan mode and permission rules), step 7 (Ollama agent), and from step 8:
+themes, saved commands, restored tabs. Also the settings page, configurable header bar, tab menus, custom shortcuts, notifications.
+Still missing compared with Warp: split panes, conversation history after closing, a code review panel for git changes, file explorer,
+Codex as an agent in the conversation, Vim keys in the input, syntax colors in the input. Left out on purpose: accounts, cloud, teams, billing.
+**Next: split panes, then conversation history.** `/classic` keeps the shell's own prompt available.
 
 ## Steps, in order
 **1. One input box for commands and chat.** The biggest difference. Warp has one box at the bottom that switches mode.

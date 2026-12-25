@@ -11,13 +11,45 @@ import main, providers
 
 def pytest_configure(config):
     config.addinivalue_line("markers", "classic: use the shell's own prompt")
+    config.addinivalue_line("markers", "agent: let the AI use tools")
 
 
 FAKE = r'''#!/bin/bash
 [ "$1" = auth ] && exit 0
 [ "$1" = -p ] || { echo "AGENT $*"; sleep 1; exit 3; }
+case " $* " in *" --input-format "*) echo "$*" > "$HOME/args"; exec python3 "$HOME/bin/fake_agent";; esac
 cat > "$HOME/prompt"
 printf '%s\n' '{"type":"stream_event","event":{"delta":{"type":"text_delta","text":"Lists them. <img src=x onerror=alert(1)>\n```sh\necho one\necho \"two\"; touch ran\u001b[201~\n```\n"}}}'
+'''
+
+
+AGENT = r'''
+import json, sys, subprocess
+def out(o): print(json.dumps(o), flush=True)
+def text(s): out({"type":"stream_event","event":{"type":"content_block_start","content_block":{"type":"text"}}}); out({"type":"stream_event","event":{"delta":{"type":"text_delta","text":s}}})
+n = 0
+def tool(name, given):
+    global n; n += 1; i = f"t{n}"
+    out({"type":"assistant","message":{"content":[{"type":"tool_use","id":i,"name":name,"input":given}]}})
+    out({"type":"control_request","request_id":"r"+i,"request":{"subtype":"can_use_tool","tool_name":name,"input":given,"tool_use_id":i}})
+    for line in sys.stdin:
+        o = json.loads(line)
+        if o["type"] == "control_response": break
+        if o["type"] == "control_request" and o["request"]["subtype"] == "interrupt": return None
+    a = o["response"]["response"]; ok = a["behavior"] == "allow"; res = a.get("message", "done")
+    if ok and name == "Bash": res = subprocess.run(a["updatedInput"]["command"], shell=True, capture_output=True, text=True).stdout
+    out({"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":i,"content":res,"is_error":not ok}]}})
+    return res
+for line in sys.stdin:
+    o = json.loads(line)
+    if o["type"] == "control_request": open("/tmp/none","a") if 0 else None; out({"type":"control_response","response":{}}); print(json.dumps(o["request"]), file=open(__file__+".ctl","a")); continue
+    if o["type"] != "user": continue
+    q = o["message"]["content"]; print(q, file=open(__file__+".said","a"))
+    text("Let me **look**. <img src=x onerror=alert(1)>")
+    if "edit" in q: res = tool("Edit", {"file_path":"a.txt","old_string":"one\ntwo","new_string":"one\n2"})
+    else: res = tool("Bash", {"command":"echo from-agent","description":"Say hi"})
+    if res is not None: text("Result: " + res + "\n```sh\necho next\n```")
+    out({"type":"result","subtype":"success" if res is not None else "error_during_execution","is_error":res is None,"result":""})
 '''
 
 
@@ -28,15 +60,16 @@ def qapp(): yield QApplication.instance() or QApplication(["claude-terminal"])
 @pytest.fixture
 def ui(qapp, tmp_path, monkeypatch, request):
     classic = bool(request.node.get_closest_marker('classic'))
-    (tmp_path / "bin").mkdir(); f = tmp_path / "bin/claude"; f.write_text(FAKE); f.chmod(0o755)
+    (tmp_path / "bin").mkdir(); f = tmp_path / "bin/claude"; f.write_text(FAKE); (tmp_path / 'bin/fake_agent').write_text(AGENT); f.chmod(0o755)
     # the two Kali habits that break simple shell integrations
     (tmp_path / ".bashrc").write_text("PS1='\\n$ '\nPROMPT_COMMAND='PROMPT_COMMAND=echo'\n")
     monkeypatch.setenv("HOME", str(tmp_path)); monkeypatch.setenv("SHELL", "/bin/bash")
     monkeypatch.setenv("PATH", f"{tmp_path}/bin:/usr/bin:/bin")
     monkeypatch.setattr(main, "CONFIG", tmp_path / "cfg/settings.json")
-    (tmp_path / "cfg").mkdir(); (tmp_path / "cfg/settings.json").write_text(json.dumps({"classic": classic}))
+    (tmp_path / "cfg").mkdir(); (tmp_path / "cfg/settings.json").write_text(json.dumps({"classic": classic, "agentMode": bool(request.node.get_closest_marker("agent"))}))
     (tmp_path / ".bash_history").write_text("#1700000000\necho old one\necho old one\nls -la\n")
     monkeypatch.setattr(providers, "OLLAMA", "http://127.0.0.1:9")
+    errors = []; monkeypatch.setattr(main.Page, 'javaScriptConsoleMessage', lambda self, level, m, line, src: errors.append(f'{m} ({os.path.basename(src)}:{line})'))
     w = main.Window(); w.show()
 
     class UI:
@@ -50,6 +83,7 @@ def ui(qapp, tmp_path, monkeypatch, request):
         def until(self, code, secs=15):
             end = time.time() + secs
             while time.time() < end:
+                assert not errors, errors[:4]
                 if v := self.js(f"return typeof cur !== 'undefined' && !!({code})"): return v
                 time.sleep(.03)
             raise AssertionError(f"never true: {code}\n" + str(self.js("return cur && [cur.state, cur.typed, cur.blocks.length, read(cur,0,40)]")))
@@ -65,8 +99,9 @@ def ui(qapp, tmp_path, monkeypatch, request):
             self.until("cur && cur.state==='prompt'"); n = self.js("return cur.blocks.length")
             self.type(s + "\r"); self.until(f"cur.blocks.length==={n + 1}")
             return self.js("const b=cur.blocks.at(-1); return [b.command,b.exit,outputOf(cur,b)]")
-    u = UI(); u.until("cur && cur.state==='prompt' && found.length")
+    u = UI(); u.until("cur && cur.state==='prompt' && found.length", 8)
     yield u
+    assert not errors, errors[:4]
     for t in list(w.bridge.tabs.values()): t.close()
     w.close(); w.dispose()
     for _ in range(20): qapp.processEvents(); time.sleep(.01)

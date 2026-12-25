@@ -14,11 +14,22 @@ shows which it will be: **Command** or **Chat**. Ctrl+Shift+P opens the command 
 - **Failed commands** turn red with **Explain** and **Fix**. If you ask a question next, that command goes along. An orange
   "sends:" label shows everything that will be sent; click a command's label to leave it out. `@file` sends a file.
 - **Force it:** `!` first is always a command, `#` first is always chat, Ctrl+I switches.
-- **Slash commands:** type `/` for the list. `/new` forgets the conversation, `/model opus` switches, `/agent fix the tests` hands over a job,
+- **Slash commands:** type `/` for the list. `/new` forgets the conversation, `/model opus` switches, `/plan` plans without changing anything,
   `/classic` gives new tabs the shell's own prompt.
 - **Keys:** Tab completes, Right takes the grey suggestion, Up/Down earlier commands, Ctrl+R searches them, Shift+Enter new line,
   Ctrl+C stops or clears, Ctrl+L clears the screen, Ctrl+Shift+T/W new/close tab, Ctrl+Tab next tab, Ctrl+Shift+C/V copy/paste, Ctrl +/-/0 text size.
-- **Agent** opens Claude Code or Codex itself in a new tab, with its own permission questions.
+- **Settings:** Ctrl+, or the round button at the top right. Themes, fonts, input position, tabs, shortcuts, permissions, MCP servers, rules, privacy.
+- **Tabs:** right-click to rename, color or duplicate; drag to move. The arrow next to + has more ways to open one.
+
+## The agent
+Type what you want. With Claude or an Ollama model that supports tools, the AI works in the conversation: it runs commands, reads and edits
+files, and asks first. **Run** or Ctrl+Enter says yes, **Skip** or Esc says no, **Edit** changes the command, and typing a sentence tells it what
+to do instead. The label at the end of the input line ("Asks first") changes how much it may do; `/plan` lets it only look and plan.
+
+- Claude Code decides by itself that some commands are read-only and runs those without asking. It can also read files in the folder.
+- "Always ask" words are a safety net, not a guarantee. "Run without asking" means what it says.
+- Its commands run in the tab's folder but not in your shell, and have no keyboard: `sudo` commands are handed to you to run.
+- Codex only answers in the conversation. Its own agent opens in a separate tab from the + menu.
 
 ## Good to know
 - What is sent: your question, the folder's name, the conversation, and whatever has a "sends:" label.
@@ -29,5 +40,5 @@ shows which it will be: **Command** or **Chat**. Ctrl+Shift+P opens the command 
 - For your own use. If you give this to others, Claude has to go through API keys, and the name needs to change.
 
 ## Code
-`app/main.py` window and bridge · `app/pty_session.py` shell · `app/providers.py` AI · `app/completion.py` Tab · `app/shell/` bash marks · `app/web/` interface
+`app/main.py` window and bridge · `app/pty_session.py` shell · `app/agent.py` agent · `app/providers.py` answers · `app/completion.py` Tab · `app/shell/` bash marks · `app/web/` interface
 Tests: `tests/all.sh`

@@ -8,25 +8,26 @@ let THEME = { background: '#000000', foreground: '#d9dce3', cursor: '#d97757', s
 // ── tabs ────────────────────────────────────────────────────────────────────────────────────────────────────────
 // A tab is either "box" (blocks and conversation in one scroll, commands typed in the box below) or a plain terminal
 // (agents, shells other than bash, and /classic), where the terminal fills the tab and the shell shows its own prompt.
-function openTab(agent) {
+function openTab(agent, o = {}) {
   const box = el('div', 'term'), scroll = el('div', 'scroll'), feed = el('div', 'feed'), live = el('div', 'live idle'), screen = el('div', 'screen');
   live.append(screen); feed.append(live); scroll.append(feed); box.append(scroll); $('terms').append(box);
-  const term = new Terminal({ allowProposedApi: true, scrollback: 10000, fontSize: prefs.fontSize || 14, theme: THEME,
-    fontFamily: '"JetBrains Mono","Fira Code","DejaVu Sans Mono",monospace', cursorBlink: true });
+  const term = new Terminal({ allowProposedApi: true, ...termLook() });
   const fit = new FitAddon.FitAddon();
   screen.style.height = Math.max(100, room() - 16) + 'px';
   term.loadAddon(fit); term.open(screen); fit.fit();
   const t = { term, fit, box, scroll, feed, live, screen, agent, blocks: [], state: 'busy', typed: false, line: '', names: new Set(), turns: [], open: false,
-    history: [], attached: new Set(), draft: '', lock: null, place: {}, model: agent ? agent.key : (cur ? cur.model : prefs.model), title: agent ? agent.provider : 'shell' };
-  bridge.openTab(JSON.stringify({ cols: term.cols, rows: term.rows, from: cur && cur.id, agent, classic: !!prefs.classic }), r => {
+    history: [], attached: new Set(), draft: '', lock: null, place: {}, model: agent ? agent.key : (cur ? cur.model : prefs.model), title: agent ? agent.provider : 'shell', name: o.name || '', color: o.color || '', first: o.run || '', plan: false, ag: null };
+  bridge.openTab(JSON.stringify({ cols: term.cols, rows: term.rows, from: opt('newDir') === 'same' ? cur && cur.id : null, cwd: o.cwd || '', agent, classic: o.classic || opt('classic') }), r => {
     r = JSON.parse(r);
-    if (r.error) { term.dispose(); box.remove(); return showError(r.error); }
+    if (r.error) { term.dispose(); box.remove(); showError(r.error); if (o.done) o.done(); return; }
     t.id = r.id; t.nonce = r.nonce; t.inBox = r.box; box.classList.toggle('raw', !r.box);
     tabs.set(t.id, t);
-    t.head = el('div', 'tab'); t.label = el('span', '', t.title);
+    t.head = el('div', 'tab'); t.label = el('span', '', t.name || t.title); t.head.tab = t;
     const x = el('button', '', '×'); x.title = 'Close tab (Ctrl+Shift+W)'; x.onclick = e => { e.stopPropagation(); closeTab(t); };
-    t.head.append(t.label, x); t.head.onmousedown = () => show(t); $('tabs').append(t.head);
-    wire(t); show(t);
+    t.head.append(t.label, x); t.head.onmousedown = e => { if (e.button === 1) { e.preventDefault(); closeTab(t); } else if (e.button === 0) { show(t); dragging = t.head; } };
+    t.head.onmouseup = e => { if (e.button === 2) popup(e.clientX, e.clientY, tabMenu(t)); }; t.head.ondblclick = () => rename(t);
+    if (cur && cur.head && opt('newPlace') === 'next' && !o.restored) cur.head.after(t.head); else $('tabs').append(t.head);
+    tint(t); wire(t); show(t); if (o.done) o.done();
     t.watch = new ResizeObserver(() => requestAnimationFrame(() => { if (t === cur) layout(); })); t.watch.observe(feed);
     for (const b of (early.get(t.id) || [])) feed_(t, b);
     early.delete(t.id);
@@ -34,23 +35,31 @@ function openTab(agent) {
 }
 function closeTab(t) { if (t.dead) return drop(t); t.closing = true; bridge.closeTab(t.id); }
 function drop(t) {
-  const list = [...tabs.values()], i = list.indexOf(t), n = list[i + 1] || list[i - 1];
+  const list = heads().map(h => h.tab).filter(Boolean), i = list.indexOf(t), n = list[i + 1] || list[i - 1];
+  agentClose(t); if (!t.agent && t.place.cwd) closed.push({ cwd: t.place.cwd, name: t.name, color: t.color }); saveTabs();
   tabs.delete(t.id); if (t.watch) t.watch.disconnect(); t.term.dispose(); t.box.remove(); t.head.remove();
-  if (cur === t) { cur = null; if (n) show(n); else openTab(); }
+  if (cur === t) { cur = null; if (n) { if (setOpen) cur = n; else show(n); } else openTab(); }
+  dot();
 }
 const early = new Map();         // output that arrives before openTab has answered
 
+let dragging = null;
 function show(t) {
+  if (setOpen) leaveSettings();
   if (cur && cur !== t) cur.draft = $('ask').value;
   if (cur !== t) $('ask').value = t.draft;
-  cur = t;
-  for (const o of tabs.values()) { o.box.classList.toggle('on', o === t); o.head.classList.toggle('on', o === t); }
+  cur = t; t.unseen = false;
+  for (const o of tabs.values()) o.box.classList.toggle('on', o === t);
+  for (const h of heads()) h.classList.toggle('on', h === t.head);
+  dot(t);
   pickModel(t.model); drawAnswer(); refresh(); size(t); focusRight();
 }
 const fullScreen = t => t.inBox && t.term.buffer.active.type === 'alternate';
-const focusRight = () => { if (cur) cur.inBox && cur.state === 'prompt' ? $('ask').focus() : cur.term.focus(); };
+// Don't take the keyboard away from a menu, the settings or a command being edited.
+const mayFocus = () => !setOpen && !pal && !document.querySelector('.popup') && !(document.activeElement && document.activeElement.closest('.tool,.tab,#settings') && /^(INPUT|TEXTAREA)$/.test(document.activeElement.tagName));
+const focusRight = () => { if (cur && !setOpen) cur.inBox && cur.state === 'prompt' ? $('ask').focus() : cur.term.focus(); };
 function size(t) {
-  if (!t.box.classList.contains('on')) return;
+  if (setOpen || !t.box.classList.contains('on')) return;
   const end = atEnd(t);
   layout();
   t.screen.style.height = t.inBox && !fullScreen(t) ? Math.max(100, room() - 16) + 'px' : '';
@@ -59,11 +68,12 @@ function size(t) {
 // The input follows the last block down the window and stops at the bottom edge, where the blocks start to scroll.
 const room = () => innerHeight - document.querySelector('header').offsetHeight - ($('hints').parentElement.querySelector('footer').offsetHeight || 0);
 function layout() {
-  const t = cur; if (!t) return;
-  const flows = t.inBox && !fullScreen(t), end = atEnd(t);
+  const t = cur; if (!t || setOpen) return;
+  const flows = t.inBox && !fullScreen(t) && opt('inputAt') === 'flow', end = atEnd(t);
   $('terms').style.flex = flows ? '0 0 ' + Math.min(room(), t.feed.offsetHeight + 1) + 'px' : '1 1 0';
-  $('hints').hidden = !flows; $('hints').classList.toggle('show', flows && !t.blocks.length && !t.turns.length && t.state !== 'busy');
+  $('hints').hidden = !flows; $('hints').classList.toggle('show', opt('hints') && flows && !t.blocks.length && !t.turns.length && t.state !== 'busy');
   if (end) toEnd(t);
+  $('jump').hidden = !(t.inBox && opt('jump') && !fullScreen(t) && !atEnd(t));
 }
 const atEnd = t => t.scroll.scrollHeight - t.scroll.scrollTop - t.scroll.clientHeight < 60;
 const toEnd = t => { t.scroll.scrollTop = t.scroll.scrollHeight; };
@@ -73,7 +83,7 @@ function grow(t) {
   const b = t.term.buffer.active, cell = t.screen.clientHeight / t.term.rows, used = b.baseY ? t.term.rows : Math.max(t.used || 1, b.cursorY + 1);
   t.used = used; t.live.style.height = fullScreen(t) ? '' : Math.ceil(used * cell) + 'px';
 }
-function title(t, s) { t.label.textContent = s; t.head.title = s; }
+function title(t, s) { t.auto = s; t.label.textContent = t.name || s; t.head.title = s; }
 function feed_(t, b64) {
   const s = atob(b64), a = new Uint8Array(s.length);
   for (let i = 0; i < s.length; i++) a[i] = s.charCodeAt(i);
@@ -88,8 +98,10 @@ function wire(t) {
   term.attachCustomKeyEventHandler(e => {
     if (e.type !== 'keydown') return true;
     if (e.key === '#' && !e.ctrlKey && !e.altKey && t.state === 'prompt' && !t.inBox && !t.typed) { e.preventDefault(); $('ask').focus(); return false; }
-    return !shortcut(e);
+    return !shortcut(e, true);
   });
+  term.onBell(() => { if (opt('bell')) bridge.beep(); });
+  t.scroll.addEventListener('scroll', () => { if (t === cur) $('jump').hidden = !(t.inBox && opt('jump') && !fullScreen(t) && !atEnd(t)); });
   term.parser.registerOscHandler(133, data => { const p = data.split(';'); if (p[p.length - 1] === 'k=' + t.nonce) (t.inBox ? boxMark : mark)(t, p); return true; });
   term.buffer.onBufferChange(() => { t.box.classList.toggle('full', fullScreen(t)); if (t === cur) { refresh(); size(t); focusRight(); } });
   t.feed.addEventListener('mouseup', () => { if (t.inBox && t.state === 'prompt' && getSelection().isCollapsed) $('ask').focus(); });
@@ -102,14 +114,15 @@ function boxMark(t, p) {
   if (p[0] === 'N') t.names = new Set(atob(p[1]).split('\n'));
   else if (p[0] === 'B') {
     t.state = 'prompt'; t.live.classList.add('idle');
-    bridge.place(t.id, r => { t.place = JSON.parse(r); if (t.state === 'prompt') title(t, t.place.cwd.split('/').pop() || '/'); if (t === cur) refresh(); });
-    if (t === cur) { refresh(); if (!$('model').matches(':focus')) $('ask').focus(); }
+    bridge.place(t.id, r => { t.place = JSON.parse(r); saveTabs(); if (t.state === 'prompt') title(t, t.place.cwd.split('/').pop() || '/'); if (t === cur) refresh(); });
+    if (t === cur) { refresh(); if (mayFocus() && !$('model').matches(':focus')) $('ask').focus(); }
+    if (t.first) { const c = t.first; t.first = ''; runCommand(t, c); }
   } else if (p[0] === 'C') {
     if (t.state === 'busy') return;                    // several pasted lines run as one block
     t.run = addBlock(t, t.sent || ''); t.sent = null; t.state = 'busy'; t.used = 1; t.bg = null;
     t.feed.append(t.live); t.live.classList.remove('idle'); toEnd(t);
     title(t, t.run.command.split('\n')[0].slice(0, 60) || t.title);
-    if (t === cur) { refresh(); t.term.focus(); }
+    if (t === cur) { refresh(); if (mayFocus()) t.term.focus(); }
   } else if (p[0] === 'D') {
     let b = t.run; t.run = null;
     const y = buf.baseY + buf.cursorY, upTo = y + (buf.cursorX ? 1 : 0);
@@ -127,10 +140,10 @@ function boxMark(t, p) {
   }
 }
 function promptParts(t) {
-  const p = t.place, out = [];
+  const p = t.place, out = [], who = opt('promptWho'), dir = opt('promptDir');
   if (t.venv) out.push(el('span', 'p-env', `(${t.venv}) `));
-  out.push(el('span', 'p-who', p.who || ''), ':', el('span', 'p-dir', p.short || '~'));
-  if (p.branch) out.push(el('span', 'p-git', ` (${p.branch})`));
+  if (who) out.push(el('span', 'p-who', p.who || '')); if (who && dir) out.push(':'); if (dir) out.push(el('span', 'p-dir', p.short || '~'));
+  if (p.branch && opt('promptGit')) out.push(el('span', 'p-git', ` (${p.branch})`));
   out.push('$ '); return out;
 }
 function addBlock(t, command) {
@@ -148,6 +161,7 @@ function endBlock(t, b, code) {
   if (/^(clear|reset)$/.test(b.command.trim())) return clearFeed(t);
   b.exit = code; b.bad = code !== 0 && code !== 130;
   const secs = (Date.now() - b.at) / 1000;
+  if (opt('notifyLong') && secs >= opt('notifySecs') && b.command && (t !== cur || !document.hasFocus())) { bridge.notify(b.bad ? 'Command failed' : 'Command finished', b.command); t.unseen = true; t.failed = b.bad; dot(t); }
   b.el.classList.remove('running'); b.el.classList.toggle('bad', b.bad);
   b.info.textContent = [b.bad ? 'exit ' + code : '', secs >= 1 ? (secs < 60 ? secs.toFixed(1) + ' s' : Math.floor(secs / 60) + ' min ' + Math.round(secs % 60) + ' s') : ''].filter(Boolean).join(' · ');
   const btn = (text, tip, fn) => { const x = el('button', '', text); x.title = tip; x.onclick = () => fn(x); b.acts.append(x); };
@@ -161,7 +175,7 @@ function endBlock(t, b, code) {
   btn('Copy', 'Copy the output', () => bridge.copy(b.pre.textContent));
   t.blocks.push(b); if (t.blocks.length > 400) t.blocks.shift();
 }
-function clearFeed(t) { t.turns = t.ask ? t.turns : []; for (const c of [...t.feed.children]) if (c !== t.live) c.remove(); t.blocks = []; t.attached.clear(); if (t === cur) refresh(); }
+function clearFeed(t) { t.turns = t.ask ? t.turns : []; for (const c of [...t.feed.children]) if (c !== t.live && !(t.ask && t.answer && c === t.answer.el)) c.remove(); t.blocks = []; t.attached.clear(); if (t === cur) refresh(); }
 // Something in the background printed while the shell was waiting: show it instead of losing it.
 function background(t) {
   if (t.state !== 'prompt' || t.sent || t.cancelled || !t.done || t.done.isDisposed) return;
@@ -172,8 +186,7 @@ function background(t) {
 }
 function note(t, text) { if (t.inBox) { t.feed.append(el('p', 'note', text), t.live); toEnd(t); } else showError(text); }
 
-const PAL = ['#2a2e37', '#e5646b', '#5fb37c', '#d9a860', '#6ca0dc', '#b98cd9', '#5bb5b8', '#c5c9d3', '#6d7484', '#f08a8f', '#83cf9c', '#eec585', '#93bdee', '#d0abea', '#82d2d4', '#f3f5f9'];
-const color = n => n < 16 ? PAL[n] : n > 231 ? `rgb(${Array(3).fill((n - 232) * 10 + 8)})` : `rgb(${[36, 6, 1].map(d => Math.floor((n - 16) / d) % 6).map(v => v && v * 40 + 55)})`;
+const color = n => n < 16 ? `var(--c${n})` : n > 231 ? `rgb(${Array(3).fill((n - 232) * 10 + 8)})` : `rgb(${[36, 6, 1].map(d => Math.floor((n - 16) / d) % 6).map(v => v && v * 40 + 55)})`;
 const rgb = n => '#' + n.toString(16).padStart(6, '0');
 // The terminal's first `upTo` lines as text with its colours. Wrapped lines are joined, so they follow the window's width.
 function paint(t, upTo) {
@@ -190,7 +203,7 @@ function paint(t, upTo) {
       if (!cell.isAttributeDefault()) {
         let fg = cell.isFgDefault() ? '' : cell.isFgRGB() ? rgb(cell.getFgColor()) : color(cell.getFgColor());
         let bg = cell.isBgDefault() ? '' : cell.isBgRGB() ? rgb(cell.getBgColor()) : color(cell.getBgColor());
-        if (cell.isInverse()) [fg, bg] = [bg || THEME.background, fg || THEME.foreground];
+        if (cell.isInverse()) [fg, bg] = [bg || 'var(--bg)', fg || 'var(--text)'];
         c = (fg && `color:${fg};`) + (bg && `background:${bg};`) + (cell.isBold() ? 'font-weight:700;' : '') + (cell.isDim() ? 'opacity:.65;' : '')
           + (cell.isItalic() ? 'font-style:italic;' : '') + (cell.isUnderline() ? 'text-decoration:underline;' : '');
       }
@@ -258,7 +271,7 @@ function about(t, b, question) { b.asked = true; ask(question, { blocks: [packed
 // ── sentence or command? Typing a sentence at the prompt moves it down into the conversation ──────────────────────
 // Keeps track of what has been typed on this line; anything but plain typing (Tab, arrows, a paste) makes it unknown.
 function sentence(t, d) {
-  if (prefs.autoChat === false || t.line === null) { if (d === '\x03' || d === '\x15') t.line = ''; return false; }
+  if (!opt('autoChat') || t.line === null) { if (d === '\x03' || d === '\x15') t.line = ''; return false; }
   const enter = d === '\r';
   if (d === '\x7f') t.line = t.line.slice(0, -1);
   else if (d === '\x03' || d === '\x15') t.line = '';
@@ -281,6 +294,7 @@ function backToPrompt() {                                    // Esc: it was a co
 // ── asking ──────────────────────────────────────────────────────────────────────────────────────────────────────
 function modelOf(key) { const i = (key || '').indexOf(':'); return i < 0 ? null : { provider: key.slice(0, i), model: key.slice(i + 1), key }; }
 function ask(question, context = {}) {
+  if (cur && agentful(cur)) return agentAsk(question, context);
   const t = cur, m = modelOf(t && t.model);
   if (!t || !question.trim()) return;
   if (!m) return showError('Pick a model first.');
@@ -318,7 +332,7 @@ function onAi(id, kind, text) {
 }
 function drawInFeed(t, a) { const end = atEnd(t); a.el.replaceChildren(drawTurn(a)); if (end) toEnd(t); if (t === cur) refreshInsert(); }
 function split(text) {           // plain text and ``` blocks; an unfinished block counts as one while it streams
-  return text.replace(/<think>[\s\S]*?(<\/think>|$)/g, '').split(/^```/m).map((s, i) => i % 2 ? { code: s.replace(/^[^\n]*\n?/, '').trimEnd() } : { text: s.trim() }).filter(p => p.code || p.text);
+  return text.replace(/<think>[\s\S]*?(<\/think>|$)/g, '').split(/^```/m).map((s, i) => i % 2 ? { lang: /^[^\n]*/.exec(s)[0].trim().toLowerCase(), code: s.replace(/^[^\n]*\n?/, '').trimEnd() } : { text: s.trim() }).filter(p => p.code || p.text);
 }
 const RISKY = [[/\brm\s+(-\w*\s+)*-\w*[rf]/, 'deletes files'], [/\b(mkfs|wipefs|fdisk|parted)\b|\bdd\b.*\bof=/, 'can erase a disk'], [/(curl|wget)[^\n|]*\|\s*(sudo\s+)?(ba|z)?sh/, 'runs a script from the internet'],
   [/\bfind\b.*-delete|\bshred\b|\btruncate\b/, 'deletes files'], [/\bgit\s+(reset\s+--hard|clean\s+-\w*f|push\s+.*(-f\b|--force))/, 'discards work in git'], [/\bsudo\b/, 'runs as administrator']];
@@ -338,16 +352,7 @@ function drawTurn(a) {
   const turn = el('div', 'turn');
   if (a.question) turn.append(el('p', 'you', a.question));
   turn.append(el('div', 'who', a.who.provider + (a.who.model ? ' · ' + a.who.model : '')));
-  for (const p of split(a.text)) {
-    if (p.text) { const par = el('p'); p.text.replace(/\*\*(.+?)\*\*/g, '$1').split(/`([^`\n]+)`/).forEach((s, i) => par.append(i % 2 ? el('code', '', s) : s)); turn.append(par); continue; }
-    const c = el('div', 'cmd'), row = el('div'), ins = el('button', 'main', 'Insert'), cp = el('button', '', 'Copy');
-    ins.title = 'Puts it at the prompt. You press Enter to run it.'; ins.dataset.insert = 1;
-    ins.onclick = () => insert(p.code); cp.onclick = () => bridge.copy(p.code);
-    row.append(ins, cp);
-    const w = [...new Set(RISKY.filter(r => r[0].test(p.code)).map(r => r[1]))];
-    if (w.length) row.append(el('span', 'warn', '⚠ ' + w.join(', ')));
-    c.append(el('pre', '', p.code)); if (!a.busy) c.append(row); turn.append(c);
-  }
+  turn.append(...drawText(a.text, a.busy));
   if (a.busy && !a.text) turn.append(el('p', '', 'Thinking…'));
   if (a.error) turn.append(el('p', 'err', a.error));
   return turn;
@@ -373,7 +378,7 @@ function showError(text) {
   else if (!cur.answer) cur.turns.push(cur.answer = { who: { provider: 'Claude Terminal', model: '' }, question: '', text: '', error: text, busy: false });
   cur.open = true; drawAnswer();
 }
-function stop() { if (!cur || !cur.ask) return; if (cur.ask === -1) cur.stopSoon = true; else bridge.stopAsk(cur.ask); }
+function stop() { if (!cur || !cur.ask) return; if (cur.ask === 'agent') { if (cur.ag) bridge.agentStop(cur.ag.id); else cur.stopSoon = true; } else if (cur.ask === -1) cur.stopSoon = true; else bridge.stopAsk(cur.ask); }
 
 // ── models ──────────────────────────────────────────────────────────────────────────────────────────────────────
 function pickModel(key) {
@@ -389,7 +394,7 @@ function pickModel(key) {
   if (key) s.value = key;
   if (s.selectedIndex < 0 || !s.value) { const o = [...s.options].find(x => !x.disabled && x.value && x.value[0] !== '+'); if (o) s.value = o.value; }
   if (cur && s.value && s.value[0] !== '+') cur.model = s.value;
-  const m = modelOf(cur && cur.model); $('agent').disabled = !m || m.provider === 'ollama';
+  
 }
 $('model').onchange = () => {
   const v = $('model').value;
@@ -399,41 +404,37 @@ $('model').onchange = () => {
 };
 const save = () => bridge.saveSettings(JSON.stringify(prefs));
 
-['black','red','green','yellow','blue','magenta','cyan','white'].forEach((n, i) => { THEME[n] = PAL[i]; THEME['bright' + n[0].toUpperCase() + n.slice(1)] = PAL[i + 8]; });
-
 // ── keys and buttons ────────────────────────────────────────────────────────────────────────────────────────────
-function zoom(d) {
-  prefs.fontSize = d ? Math.min(28, Math.max(8, (prefs.fontSize || 14) + d)) : 14; save(); textSize();
-  for (const t of tabs.values()) t.term.options.fontSize = prefs.fontSize;
-  refresh(); size(cur);
-}
-const textSize = () => document.body.style.setProperty('--fs', (prefs.fontSize || 14) + 'px');
-function shortcut(e) {
-  if (!e.ctrlKey || e.altKey) return false;
-  const k = e.key.toLowerCase(), list = [...tabs.values()];
-  let f;
-  if (k === 'tab' && list.length) f = () => show(list[(list.indexOf(cur) + (e.shiftKey ? -1 : 1) + list.length) % list.length]);
-  else if (k === '=' || k === '+') f = () => zoom(1);
-  else if (k === '-' ) f = () => zoom(-1);
-  else if (k === '0') f = () => zoom(0);
-  else if (e.shiftKey) f = { t: () => openTab(), w: () => cur && closeTab(cur), a: () => $('ask').focus(),
-    p: () => openPalette(), c: () => { const s = cur && cur.term.hasSelection() ? cur.term.getSelection() : getSelection().toString() || box.value.slice(box.selectionStart, box.selectionEnd); if (s) bridge.copy(s); },
-    v: () => bridge.paste(s => { if (!s || !cur) return; if (document.activeElement === box) { box.setRangeText(s, box.selectionStart, box.selectionEnd, 'end'); refresh(); } else cur.term.paste(s); }) }[k];
-  if (!f) return false;
-  e.preventDefault(); e.stopPropagation(); f(); return true;
-}
 document.addEventListener('keydown', e => {
   if (e.target.closest('.screen')) return;
+  if (pal || document.querySelector('.popup')) return;
   if (shortcut(e)) return;
-  if (cur && cur.inBox && e.target === document.body && e.key.length === 1 && !e.ctrlKey && !e.altKey) $('ask').focus();   // typing always lands in the box
+  if (setOpen && e.key === 'Escape') return closeSettings();
+  if (!setOpen && cur && cur.inBox && e.target === document.body && e.key.length === 1 && !e.ctrlKey && !e.altKey) $('ask').focus();   // typing always lands in the box
 });
 $('new').onclick = () => openTab();
-$('find').onclick = () => openPalette();
+$('more').onclick = () => under($('more'), newMenu());
+$('me').onclick = () => under($('me'), meMenu(), true);
+$('jump').onclick = () => cur && toEnd(cur);
+$('setq').oninput = () => drawSettings();
+document.querySelector('header').addEventListener('mouseup', e => { if (e.button === 2 && !e.target.closest('.tab')) popup(e.clientX, e.clientY, [act('newTab'), { ...act('reopen'), off: !closed.length }, null, { text: 'Change the header bar', run: () => openSettings('header') }, { text: opt('vertical') ? 'Tabs along the top' : 'Tabs down the side', run: () => put('vertical', !opt('vertical')) }, act('settings')]); });
+document.addEventListener('mousemove', e => {                 // drag a tab to its new place
+  if (!dragging) return; if (!(e.buttons & 1)) { dragging = null; return; }
+  const h = document.elementFromPoint(e.clientX, e.clientY), o = h && h.closest('.tab'); if (!o || o === dragging) return;
+  const l = heads(); if (l.indexOf(o) > l.indexOf(dragging)) o.after(dragging); else o.before(dragging); saveTabs();
+});
+document.addEventListener('mouseup', () => { dragging = null; });
+document.addEventListener('contextmenu', e => e.preventDefault());
+$('terms').addEventListener('mouseup', e => {
+  if (!cur || fullScreen(cur)) return;
+  if (e.button === 2) { if (opt('rightClick') === 'paste') pasteIn(); else popup(e.clientX, e.clientY, feedMenu(e)); }
+  else if (e.button === 0 && opt('copySelect')) setTimeout(copySel, 10);
+});
 for (const b of document.querySelectorAll('[data-w]')) b.onclick = () => bridge.windowDo(b.dataset.w);
 $('drag').onmousedown = e => { if (e.button === 0 && e.detail === 1) bridge.windowDo('move'); };
 $('drag').ondblclick = () => bridge.windowDo('max');
 function edges() {                                           // without a system title bar, the window's edges are ours too
-  $('win').hidden = !!prefs.frame; if (prefs.frame) return;
+  $('win').hidden = opt('frame'); if (opt('frame')) return;
   for (const s of ['n', 's', 'e', 'w', 'ne', 'nw', 'se', 'sw']) { const d = el('div', 'edge ' + s); d.onmousedown = e => { e.preventDefault(); bridge.windowDo('size-' + s); }; document.body.append(d); }
 }
 
@@ -441,13 +442,11 @@ function edges() {                                           // without a system
 let pal = null;
 function openPalette() {
   if (!cur) return;
-  const act = (text, hint, run) => ({ text, hint, run }), t = cur;
-  pal = { at: 0, all: [act('New tab', 'Ctrl+Shift+T', () => openTab()), act('Close tab', 'Ctrl+Shift+W', () => closeTab(t)),
-    act('New conversation', '/new', () => slash(t, 'new', '')), act('Clear the screen', 'Ctrl+L', () => t.inBox ? clearFeed(t) : t.term.clear()),
-    act('Open the agent here', '/agent', () => startAgent('')), act('Bigger text', 'Ctrl +', () => zoom(1)), act('Smaller text', 'Ctrl -', () => zoom(-1)),
-    act('Sentence detection on or off', '/autochat', () => slash(t, 'autochat', '')), act('Shell’s own prompt on or off for new tabs', '/classic', () => slash(t, 'classic', '')),
-    act('System title bar on or off', 'after a restart', () => { prefs.frame = !prefs.frame; save(); note(t, 'The title bar changes the next time you start the app.'); }), act('Help', '/help', () => slash(t, 'help', '')),
-    ...[...$('model').options].filter(o => !o.disabled && o.value && o.value[0] !== '+').map(o => act('Use ' + o.text, 'model', () => slash(t, 'model', o.value)))] };
+  const it = (text, hint, run) => ({ text, hint, run }), t = cur;
+  pal = { at: 0, all: [...ACTIONS.filter(a => a.id !== 'palette' && a.id !== 'approve').map(a => it(a.name, keyOf(a.id), a.run)), it('New conversation', '/new', () => slash(t, 'new', '')), it('Plan only, on or off', '/plan', () => slash(t, 'plan', '')),
+    ...opt('saved').map(s => it(s.name, 'saved command', () => useSaved(s))), ...PAGES.map(([id, name]) => it('Settings: ' + name, '', () => openSettings(id))), ...Object.keys(THEMES).map(k => it('Theme: ' + THEMES[k][0], '', () => put('theme', k))),
+    it('Claude Code in its own tab', '/cli', () => startAgent('')), it('Rename tab', '', () => rename(t)), it('Help', '/help', () => slash(t, 'help', '')),
+    ...[...$('model').options].filter(o => !o.disabled && o.value && o.value[0] !== '+').map(o => it('Use ' + o.text, 'model', () => slash(t, 'model', o.value)))] };
   $('palette').hidden = false; $('pq').value = ''; drawPalette(); $('pq').focus();
 }
 function closePalette() { pal = null; $('palette').hidden = true; focusRight(); }
@@ -473,6 +472,7 @@ $('palette').onmousedown = e => { if (e.target === $('palette')) closePalette();
 const box = $('ask');
 let menu = null, past = null, cmds = [];
 const SLASH = { new: 'Start a new conversation', clear: 'Clear the screen', model: 'Switch model: /model sonnet', agent: 'Hand a job to the agent: /agent fix the tests',
+  plan: 'Plan only: the agent looks and plans, and changes nothing until you start it', compact: 'Shorten a long conversation (Claude)', cli: 'Open Claude Code or Codex itself in a new tab', settings: 'Open the settings',
   autochat: 'Turn sentence detection on or off',
   classic: 'Turn the shell’s own prompt on or off for new tabs', help: 'What you can do here' };
 const slashOf = v => { const m = /^\/([a-z]+)(?:\s+([\s\S]*))?$/.exec(v.trim()); return m && m[1] in SLASH ? { name: m[1], rest: (m[2] || '').trim() } : null; };
@@ -485,21 +485,22 @@ function modeOf(t, v) {
   if (t.lock) return t.lock;
   if (!s) return 'cmd';
   const last = t.live.previousElementSibling;
-  return prefs.autoChat !== false && isSentence(t, s, true, !!(last && last.classList.contains('turnbox'))) ? 'chat' : 'cmd';
+  return opt('autoChat') && isSentence(t, s, true, !!(t.pending || last && last.classList.contains('turnbox'))) ? 'chat' : 'cmd';
 }
 // What goes with the next question: the blocks you attached, and the last command if it failed and you haven't asked about it.
 function going(t) {
   const list = [...t.attached], last = t.blocks[t.blocks.length - 1];
-  if (last && last.bad && !last.asked && !list.includes(last)) list.push(last);
+  if (opt('sendFailed') && last && last.bad && !last.asked && !list.includes(last)) list.push(last);
   return list;
 }
 function refresh() {
   const t = cur; if (!t) return;
   const v = box.value, mode = modeOf(t, v), full = fullScreen(t), files = mode === 'chat' ? filesIn(v) : [];
   document.querySelector('footer').hidden = full;
-  $('mode').textContent = { cmd: 'Command', chat: 'Chat', slash: 'Slash' }[mode]; $('mode').className = 'm-' + mode + (t.lock ? ' locked' : ''); $('mode').hidden = !t.inBox;
+  $('mode').textContent = { cmd: 'Command', chat: agentful(t) ? 'Agent' : 'Chat', slash: 'Slash' }[mode]; $('mode').className = 'm-' + mode + (t.lock ? ' locked' : ''); $('mode').hidden = !t.inBox;
   $('go').textContent = t.ask ? 'Stop' : mode === 'chat' ? 'Ask' : 'Run';
-  box.placeholder = !t.inBox ? (t.open && t.turns.length ? 'Reply. Esc goes back to the terminal.' : 'Ask here, or just type a sentence at the prompt.')
+  $('agent').hidden = t.inBox && !agentful(t); $('agent').textContent = !t.inBox ? 'Agent' : t.plan ? 'Plan only' : opt('agentCommands') === 'allow' ? 'Runs freely' : opt('agentEdits') === 'allow' ? 'Edits freely' : 'Asks first';
+  box.placeholder = t.pending ? `${keyOf('approve')} says yes, Esc says no. Or type what to do instead.` : !t.inBox ? (t.open && t.turns.length ? 'Reply. Esc goes back to the terminal.' : 'Ask here, or just type a sentence at the prompt.')
     : t.state === 'busy' ? 'A command is running. You can still ask a question.' : 'Type a command, or just say what you want';
   const chips = [];
   if (t.inBox) {
@@ -511,12 +512,12 @@ function refresh() {
     for (const f of files) chips.push(el('span', 'chip send', 'sends: ' + f));
   }
   $('prompt').hidden = !t.inBox; $('prompt').className = 'p-' + mode;
-  $('prompt').replaceChildren(...(mode === 'chat' ? [el('span', 'p-ask', 'ask ')] : promptParts(t)));
+  $('prompt').replaceChildren(...(mode === 'chat' ? [el('span', 'p-ask', 'ask ')] : promptParts(t, true)));
   $('go').hidden = t.inBox && !t.ask;
-  $('line').classList.toggle('long', t.inBox && $('prompt').textContent.length * (prefs.fontSize || 14) * .6 > innerWidth * .4);   // long folder: type on the next line
+  $('line').classList.toggle('long', t.inBox && (opt('promptOwnLine') || $('prompt').textContent.length * opt('fontSize') * .6 > $('line').clientWidth * .4));   // long folder: type on the next line
   $('chips').replaceChildren(...chips); $('chips').hidden = !chips.length;
   box.style.height = 'auto'; box.style.height = Math.min(box.scrollHeight, 190) + 'px';
-  const hint = t.inBox && mode === 'cmd' && !menu && v.length > 1 && !v.includes('\n') && box.selectionStart === v.length ? [...cmds].reverse().find(c => c.startsWith(v) && c !== v && !c.includes('\n')) : null;
+  const hint = opt('suggest') && t.inBox && mode === 'cmd' && !menu && v.length > 1 && !v.includes('\n') && box.selectionStart === v.length ? [...cmds].reverse().find(c => c.startsWith(v) && c !== v && !c.includes('\n')) : null;
   t.hint = hint || ''; $('ghost').replaceChildren(el('span', 'typed', v), hint ? hint.slice(v.length) : '');
   layout();
 }
@@ -539,7 +540,8 @@ function submit() {
   if (!s) { const b = [...t.feed.querySelectorAll('.turnbox:nth-last-child(2) [data-insert]')][0] || document.querySelector('#text .turn:last-child [data-insert]'); if (b && !b.disabled) b.click(); return; }
   if (mode === 'slash') { const c = slashOf(s); fill(''); return slash(t, c.name, c.rest); }
   if (mode === 'cmd') { if (runCommand(t, s[0] === '!' ? s.slice(1) : v)) fill(''); return; }
-  if (t.ask) return;
+  if (t.pending) { fill(''); return void decide(t, false, false, s.replace(/^#\s*/, '')); }
+  if (t.ask) return note(t, 'Still answering. Stop it, or wait for it to finish.');
   const q = t.inBox ? s.replace(/^#\s*/, '') : s; if (!q) return;
   const list = t.inBox ? going(t) : [], ctx = { blocks: list.map(b => packed(t, b)), files: filesIn(q) };
   for (const b of list) { b.asked = true; b.pick(false); }
@@ -547,15 +549,25 @@ function submit() {
 }
 function slash(t, name, rest) {
   if (name === 'clear') clearFeed(t);
-  else if (name === 'new') { stop(); t.history = []; t.turns = []; t.answer = t.ask ? t.answer : null; note(t, 'New conversation. Earlier questions are forgotten.'); }
-  else if (name === 'agent') startAgent(rest);
-  else if (name === 'autochat') { prefs.autoChat = prefs.autoChat === false; save(); note(t, prefs.autoChat ? 'Sentences are treated as chat.' : 'Everything is a command, unless you press Ctrl+I or start with #.'); }
-  else if (name === 'classic') { prefs.classic = !prefs.classic; save(); note(t, prefs.classic ? 'New tabs use the shell’s own prompt.' : 'New tabs use this box.'); }
+  else if (name === 'new') { stop(); if (t.ask === 'agent') agentEnd(t, t.answer, { stopped: true }); agentClose(t); t.plan = false; t.history = []; t.turns = []; t.answer = t.ask ? t.answer : null; note(t, 'New conversation. Earlier questions are forgotten.'); }
+  else if (name === 'agent') { if (!agentful(t)) startAgent(rest); else if (rest) agentAsk(rest, { blocks: [], files: filesIn(rest) }); else { t.lock = 'chat'; refresh(); box.focus(); } }
+  else if (name === 'cli') startAgent(rest);
+  else if (name === 'settings') openSettings();
+  else if (name === 'plan') { if (!agentful(t)) return note(t, 'Plan only needs the agent, with Claude or Ollama.'); setPlan(t, !t.plan); if (rest) agentAsk(rest, { files: filesIn(rest) }); }
+  else if (name === 'compact') { if (t.ag && t.ag.provider === 'claude') agentAsk('/compact', {}, true); else note(t, 'There is no Claude conversation to shorten yet.'); }
+  else if (name === 'autochat') { put('autoChat', !opt('autoChat')); note(t, opt('autoChat') ? 'Sentences are treated as chat.' : 'Everything is a command, unless you press Ctrl+I or start with #.'); }
+  else if (name === 'classic') { put('classic', !opt('classic')); note(t, opt('classic') ? 'New tabs use the shell’s own prompt.' : 'New tabs use this box.'); }
   else if (name === 'help') note(t, Object.entries(SLASH).map(([k, d]) => `/${k}   ${d}`).join('\n') + '\n\n!  always a command      #  always chat      @file  send a file with your question\nTab  complete      →  take the grey suggestion      ↑ ↓  earlier commands      Ctrl+R  search them\nCtrl+I  switch Command/Chat      Shift+Enter  new line      Ctrl+C  stop or clear');
   else if (name === 'model') {
     const all = [...$('model').options].filter(o => !o.disabled && o.value && o.value[0] !== '+').map(o => o.value), hit = all.find(k => k === rest || k.split(':').slice(1).join(':') === rest) || all.find(k => rest && k.includes(rest));
     if (hit) { cur.model = prefs.model = hit; save(); pickModel(hit); note(t, 'Now using ' + hit); } else note(t, 'Models: ' + all.join(', '));
   }
+}
+function setPlan(t, on) { t.plan = on; if (t.ag) bridge.agentSet(t.ag.id, 'plan', on ? 'on' : 'off'); refresh(); note(t, on ? 'Plan only: the agent changes nothing until you press Start on its plan.' : 'The agent can work again. It asks first, unless your settings say otherwise.'); }
+function permMenu() {
+  const t = cur, set = (c, e) => () => { if (t.plan) setPlan(t, false); put('agentCommands', c); put('agentEdits', e); }, c = opt('agentCommands'), e = opt('agentEdits');
+  under($('agent'), [{ text: 'Plan only', hint: 'this tab', on: t.plan, run: () => setPlan(t, true) }, { text: 'Ask first', on: !t.plan && c === 'ask' && e === 'ask', run: set('ask', 'ask') }, { text: 'Change files freely, ask for commands', on: !t.plan && c === 'ask' && e === 'allow', run: set('ask', 'allow') },
+    { text: 'Run commands and change files freely', hint: 'risky', on: !t.plan && c === 'allow', run: set('allow', 'allow') }, null, { text: 'More permissions', run: () => openSettings('perms') }], true);
 }
 function startAgent(prompt) { const m = modelOf(cur && cur.model); if (!m || m.provider === 'ollama') return showError('Agent mode needs Claude or Codex.'); openTab({ ...m, prompt }); }
 
@@ -612,41 +624,23 @@ box.onkeydown = e => {
     if (k === 'Enter') { stopIt(); return choose(); }
     if (k === 'Escape') { stopIt(); return closeMenu(); }
   }
-  if (k === 'Enter' && !e.shiftKey) { stopIt(); submit(); }
-  else if (k === 'Escape') { stopIt(); if (t.inBox) { t.lock = null; refresh(); if (t.state === 'busy') t.term.focus(); } else backToPrompt(); }
+  if (k === 'Enter' && !e.shiftKey && !e.ctrlKey && !e.altKey) { stopIt(); submit(); }
+  else if (k === 'Escape') { stopIt(); if (t.pending && !box.value) decide(t, false); else if (t.inBox) { t.lock = null; refresh(); if (t.state === 'busy') t.term.focus(); } else backToPrompt(); }
   else if (!t.inBox) { if (k === '#' && !box.value) { stopIt(); t.typed = true; bridge.write(t.id, '#'); t.term.focus(); } }
   else if (k === 'Tab') { stopIt(); tab(); }
   else if (k === 'ArrowRight' && t.hint && box.selectionStart === box.value.length) { stopIt(); box.value = t.hint; refresh(); }
   else if (k === 'ArrowUp' && none && !box.value.slice(0, box.selectionStart).includes('\n')) { stopIt(); older(-1); }
   else if (k === 'ArrowDown' && none && past) { stopIt(); older(1); }
   else if (e.ctrlKey && !e.shiftKey && !e.altKey) {
-    if (k === 'c' && none) { stopIt(); if (t.state === 'busy') bridge.write(t.id, '\x03'); else fill(''); }
+    if (k === 'c' && none) { stopIt(); if (t.state === 'busy') bridge.write(t.id, '\x03'); else if (t.ask && !box.value) stop(); else fill(''); }
     else if (k === 'd' && !box.value && t.state === 'prompt') { stopIt(); bridge.write(t.id, '\x04'); }
-    else if (k === 'l') { stopIt(); clearFeed(t); }
-    else if (k === 'r') { stopIt(); searchHistory(); }
-    else if (k === 'i') { stopIt(); switchMode(); }
     else if (k === 'u') { stopIt(); fill(''); }
   }
 };
 $('mode').onclick = switchMode;
 $('go').onclick = () => { if (cur && cur.ask) return stop(); submit(); };
-$('agent').onclick = () => { const p = box.value.trim(); fill(''); startAgent(p); };
+$('agent').onclick = () => { if (cur && cur.inBox) return permMenu(); const p = box.value.trim(); fill(''); startAgent(p); };
 $('hide').onclick = () => { stop(); if (cur) { cur.open = false; drawAnswer(); cur.term.focus(); } };
 $('forget').onclick = () => { stop(); if (cur) { cur.history.length = 0; cur.turns = []; cur.answer = null; } $('hide').onclick(); };
 window.addEventListener('resize', () => cur && size(cur));
 
-new QWebChannel(qt.webChannelTransport, ch => {
-  bridge = ch.objects.bridge;
-  bridge.output.connect((id, b) => { const t = tabs.get(id); if (t) feed_(t, b); else { if (!early.has(id)) early.set(id, []); early.get(id).push(b); } });
-  bridge.exited.connect((id, code) => {
-    const t = tabs.get(id); if (!t) return;
-    if (t.ask) { const c = cur; cur = t; stop(); cur = c; }
-    const list = [...tabs.values()], i = list.indexOf(t);
-    if (t.agent && code && !t.closing) { t.dead = true; t.term.write(`\r\n[ended with code ${code}. Close this tab with Ctrl+Shift+W]\r\n`); return; }
-    drop(t);
-  });
-  bridge.ai.connect(onAi);
-  bridge.completed.connect(onCompleted);
-  bridge.models.connect(s => { found = JSON.parse(s); pickModel(cur && cur.model); });
-  bridge.settings(s => { prefs = JSON.parse(s); textSize(); edges(); bridge.history(h => cmds = JSON.parse(h)); bridge.commands(c => programs = new Set(JSON.parse(c))); openTab(); bridge.findModels(); pickModel(); });
-});

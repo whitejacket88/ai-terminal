@@ -13,6 +13,7 @@ const looksLikeShell = line => /[|&;<>$`\\=*~{}()[\]"#]|(^|\s)(-|\.{0,2}\/)/.tes
 // done: the whole line is there (not still being typed). reply: the last thing on screen is an answer.
 function isSentence(t, line, done, reply = false) {
   line = line.trim();
+  if (opt('neverChat').some(w => line === w || line.startsWith(w + ' '))) return false;
   const words = line.split(/\s+/).map(plain), first = line.split(/\s+/)[0];
   if (reply && (REPLIES.has(words[0]) && words.length < 4 || REPLY_LINES.has(words.join(' ')))) return !looksLikeShell(line);
   if (looksLikeShell(line)) return false;
