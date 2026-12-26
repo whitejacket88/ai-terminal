@@ -6,6 +6,8 @@
 
 Type a command or just say what you want. Claude, Codex, Grok and your local Ollama models<br>work right where you do, side by side.
 
+**Works on Linux as is.** Runs on Kali, which is based on Debian: clone it, run one command, and it's in your apps menu.
+
 Linux · macOS · No API keys
 
 <img src="pictures/agents.jpg" alt="Claude Code, Codex and Grok running side by side in one window" width="100%">
@@ -52,6 +54,14 @@ Nine themes or your own colors, your own background photo, see-through windows, 
 ## Get started
 
 You need Python 3 and at least one of [Claude Code](https://code.claude.com), Codex, Grok or [Ollama](https://ollama.com).
+
+On Kali, Debian or Ubuntu, get these first:
+
+```sh
+sudo apt install git python3-venv
+```
+
+Then, on Linux or a Mac:
 
 ```sh
 git clone https://github.com/whitejacket88/ai-terminal.git
