@@ -6,7 +6,7 @@ cd "$(dirname "$(readlink -f "$0")")"
 if ! .venv/bin/python -c 'import PyQt6.QtWebEngineWidgets' 2>/dev/null; then
   echo "Setting up (first run only)..."
   python3 -m venv .venv
-  .venv/bin/pip install -q -r requirements-lock.txt
+  .venv/bin/python -m pip install -q -r requirements-lock.txt
 fi
 if [ "${1:-}" = "--add-to-menu" ]; then
   d="${XDG_DATA_HOME:-$HOME/.local/share}/applications"; mkdir -p "$d"
