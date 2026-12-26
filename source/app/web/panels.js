@@ -7,50 +7,30 @@ const iconBtn = (text, tip, fn, cls = '') => { const b = button(text, fn, cls); 
 function panelHead(name, ...more) { const h = el('div', 'phead'); h.append(el('b', '', name), el('span', 'grow'), ...more); return h; }
 function toggleLeft(p) { left = left === p ? '' : p; drawLeft(); }
 function toggleRight(p) { if (right === 'file' && !leaveFile()) return; right = right === p ? '' : p; drawRight(); }
-function drawLeft() { $('side').hidden = !left; $('sidebar').hidden = !left; for (const k of ['files', 'agents']) { const b = $('h-' + k); if (b) b.classList.toggle('on', left === k); } if (left === 'files') drawFiles(); if (left === 'agents') drawChats(); }
-function drawRight() { $('view').hidden = !right; $('viewbar').hidden = !right; const b = $('h-changes'); if (b) b.classList.toggle('on', right === 'changes'); if (right === 'changes') drawChanges(); }
+function drawLeft() { $('side').hidden = !left; $('sidebar').hidden = !left; for (const k of ['files', 'agents', 'notes']) { const b = $('h-' + k); if (b) b.classList.toggle('on', left === k); } if (left === 'files') drawFiles(); if (left === 'agents') drawChats(); if (left === 'notes') drawNotes(); }
+function drawRight() { $('view').hidden = !right; $('viewbar').hidden = !right; const b = $('h-changes'); if (b) b.classList.toggle('on', right === 'changes'); if (right !== 'note' && nt) { saveNote(nt); if (left === 'notes') drawNotes(); } if (right === 'changes') drawChanges(); if (right === 'github') drawGithub(); const m = $('h-manager'); if (m) m.classList.toggle('on', right === 'manager'); if (right === 'manager') drawManager(); const c = $('h-cart'); if (c) c.classList.toggle('on', right === 'cart'); if (right === 'cart') drawCart(); }
 $('sidebar').onmousedown = e => { e.preventDefault(); const w = $('side').offsetWidth, x = e.clientX; drag(m => { $('side').style.width = Math.max(170, Math.min(innerWidth * .5, w + m.clientX - x)) + 'px'; }); };
 $('viewbar').onmousedown = e => { e.preventDefault(); const w = $('view').offsetWidth, x = e.clientX; drag(m => { $('view').style.width = Math.max(260, Math.min(innerWidth * .75, w - m.clientX + x)) + 'px'; }); };
-let soon = 0; function panelsSoon() { clearTimeout(soon); soon = setTimeout(() => { if (left === 'files') drawFiles(); if (right === 'changes') drawChanges(); }, 250); }   // a command ended, or you went to another folder
+let soon = 0; function panelsSoon() { clearTimeout(soon); soon = setTimeout(() => { if (left === 'files' && !naming) drawFiles(); if (left === 'notes') drawNotes(); if (right === 'manager' && document.activeElement !== $('approved')) drawManager(); if (right === 'changes' && !(document.activeElement && document.activeElement.closest('.ghform'))) drawChanges(); if (right === 'github' && !(document.activeElement && document.activeElement.closest('.gh'))) drawGithub(); }, 250); }   // a command ended, or you went to another folder
 
-// files
-const openDirs = new Set(); let hiddenFiles = false, filesTurn = 0, marks = new Map();
-async function drawFiles() {
-  const me = ++filesTurn, root = cur && cur.place.cwd; if (!root) return;
-  try { const c = await call('changes', root); marks = new Map(c.files.map(f => [c.root + '/' + f.path, f.y === '?' ? 'new' : f.conflict ? 'bad' : 'mod'])); } catch { marks = new Map(); }
-  const list = el('div', 'tree'), add = async (dir, depth) => {
-    let items; try { items = await call('files', dir); } catch (e) { list.append(el('p', 'dim', e.message)); return; }
-    for (const f of items) {
-      if (!hiddenFiles && f.name[0] === '.') continue; const path = (dir === '/' ? '' : dir) + '/' + f.name, open = openDirs.has(path), row = el('button', 'file ' + (f.dir ? 'dir' : '')), m = marks.get(path) || (f.dir && [...marks.keys()].some(k => k.startsWith(path + '/')) ? 'mod' : '');
-      row.style.paddingLeft = 10 + depth * 14 + 'px'; row.append(el('i', '', f.dir ? (open ? '▾' : '▸') : ''), el('span', m ? 'g-' + m : '', f.name)); row.title = path;
-      row.onclick = () => { if (!f.dir) return openFile(path); if (open) openDirs.delete(path); else openDirs.add(path); drawFiles(); }; row.onmouseup = e => { if (e.button === 2) { e.stopPropagation(); popup(e.clientX, e.clientY, fileMenu(path, f)); } };
-      list.append(row); if (f.dir && open && depth < 12) await add(path, depth + 1);
-    }
-    if (!items.length && !depth) list.append(el('p', 'dim', 'This folder is empty.'));
-  };
-  await add(root, 0); if (me !== filesTurn || left !== 'files') return;
-  const old = $('side').querySelector('.tree'), y = old ? old.scrollTop : 0;
-  $('side').replaceChildren(panelHead(root.split('/').pop() || '/', iconBtn('.*', 'Show hidden files', () => { hiddenFiles = !hiddenFiles; drawFiles(); }, hiddenFiles ? 'on' : ''), iconBtn('↑', 'Go up one folder', () => cd('..')), iconBtn('×', 'Close', () => toggleLeft('files'))), list); list.scrollTop = y;
-}
+// files: files.js
 const quoted = p => /^[\w@%+=:,./-]+$/.test(p) ? p : "'" + p.replace(/'/g, "'\\''") + "'";
 function cd(p) { if (cur && cur.inBox) runCommand(cur, 'cd ' + quoted(p)); }
 function insertText(s) { if (!cur || !cur.inBox) return; box.setRangeText(s, box.selectionStart, box.selectionEnd, 'end'); box.focus(); refresh(); }
-const fileMenu = (path, f) => [...(f.dir ? [{ text: 'Go here', hint: 'cd', run: () => cd(path) }, { text: 'Open here in a new tab', run: () => openTab(null, { cwd: path }) }] : [{ text: 'Open', run: () => openFile(path) }]), { text: 'Open with its usual app', run: () => bridge.openPath(path) }, null,
-  { text: 'Put the path in the input', run: () => insertText(quoted(path) + ' ') }, ...(f.dir ? [] : [{ text: 'Ask about it', hint: '@', run: () => fill('What does this do? @' + path.replace(/([\s\\])/g, '\\$1'), 'chat') }]), { text: 'Copy path', run: () => bridge.copy(path) }];
 
 // one open file
 let doc = null;
 const dirty = () => !!(doc && doc.area && doc.area.value !== doc.text);
-function leaveFile() { if (!dirty() || doc.sure) { doc = null; bridge.unsaved(false); return true; } doc.sure = true; doc.say('You have unsaved changes. Do that again to throw them away.', true); setTimeout(() => { if (doc) doc.sure = false; }, 4000); return false; }
+function leaveFile() { if (!dirty() || doc.sure) { doc = null; markUnsaved(); return true; } doc.sure = true; doc.say('You have unsaved changes. Do that again to throw them away.', true); setTimeout(() => { if (doc) doc.sure = false; }, 4000); return false; }
 async function openFile(path) {
   if (right === 'file' && doc && doc.path === path) return; if (right === 'file' && !leaveFile()) return;
   const v = $('view'), msg = el('p', 'dim'); right = 'file'; drawRight(); const d = doc = { path, say: (s, bad) => { msg.textContent = s; msg.className = bad ? 'err' : 'dim'; } };
   const close = iconBtn('×', 'Close', () => { if (leaveFile()) { right = ''; drawRight(); focusRight(); } }), head = more => panelHead(path.split('/').pop(), ...more, close); v.replaceChildren(head([]), msg); msg.textContent = 'Opening…';
   let r; try { r = await call('read', path); } catch (e) { d.say(e.message, true); return; } if (doc !== d) return;
   Object.assign(d, r); const a = d.area = el('textarea', 'code'); a.value = r.text; d.text = a.value; a.spellcheck = false; a.readOnly = r.fixed; a.setAttribute('aria-label', path);
-  const save = async force => { if (r.fixed || !dirty() && !force) return; const text = a.value; try { const x = await call('write', path, text, d.stamp, d.crlf, !!force); if (x.changed) { d.say('This file was changed by something else. ', true); msg.append(button('Save mine anyway', () => save(true)), button('Load the new one', () => { doc = null; right = ''; openFile(path); })); return; } d.stamp = x.stamp; d.text = text; d.sure = false; d.say('Saved.'); mark(); panelsSoon(); } catch (e) { d.say('Not saved: ' + e.message, true); } };
-  const sv = button('Save', () => save()), mark = () => { sv.disabled = !dirty(); bridge.unsaved(dirty()); };
-  a.oninput = () => { d.say(''); mark(); }; a.onkeydown = e => { if (e.ctrlKey && e.key === 's') { e.preventDefault(); save(); } if (e.key === 'Tab' && !e.shiftKey && !e.ctrlKey) { e.preventDefault(); a.setRangeText('    ', a.selectionStart, a.selectionEnd, 'end'); a.oninput(); } e.stopPropagation(); if (e.key === 'Escape') focusRight(); else shortcut(e, true); };
+  const save = async force => { if (r.fixed || !dirty() && !force) return; const text = a.value; try { const x = await call('write', d.path, text, d.stamp, d.crlf, !!force); if (x.changed) { d.say('This file was changed by something else. ', true); msg.append(button('Save mine anyway', () => save(true)), button('Load the new one', () => { doc = null; right = ''; openFile(d.path); })); return; } d.stamp = x.stamp; d.text = text; d.sure = false; d.say('Saved.'); mark(); panelsSoon(); } catch (e) { d.say('Not saved: ' + e.message, true); } };
+  const sv = button('Save', () => save()), mark = () => { sv.disabled = !dirty(); markUnsaved(); };
+  a.oninput = () => { d.say(''); mark(); }; a.onkeydown = e => { if ((e.ctrlKey || e.metaKey) && e.key === 's') { e.preventDefault(); save(); } if (e.key === 'Tab' && !e.shiftKey && !e.ctrlKey) { e.preventDefault(); a.setRangeText('    ', a.selectionStart, a.selectionEnd, 'end'); a.oninput(); } e.stopPropagation(); if (e.key === 'Escape') focusRight(); else shortcut(e, true); };
   v.replaceChildren(head([button('Ask', () => { const s = a.value.slice(a.selectionStart, a.selectionEnd); fill((s ? 'About this part of ' + short(path) + ':\n' + s.slice(0, 4000) + '\n' : '') + (s ? '' : 'What does this do? @' + path.replace(/([\s\\])/g, '\\$1')), 'chat'); }), ...(r.fixed ? [] : [sv])]), msg, a); d.say(r.fixed ? 'You can only read this one.' : short(path)); mark(); a.setSelectionRange(0, 0); a.focus();
 }
 
@@ -59,6 +39,7 @@ const openDiffs = new Set(); let changesTurn = 0, commitText = '';
 async function drawChanges() {
   const me = ++changesTurn, v = $('view'), cwd = cur && cur.place.cwd; if (!cwd) return; let c;
   try { c = await call('changes', cwd); } catch (e) { if (me === changesTurn && right === 'changes') v.replaceChildren(panelHead('Changes', iconBtn('×', 'Close', () => toggleRight('changes'))), el('p', 'err', e.message)); return; }
+  const at = c.root ? await call('ghWhere', c.root).catch(() => null) : null; if (me !== changesTurn || right !== 'changes') return;
   const say = el('p', 'err'), act = (what, ...a) => async () => { try { await call(what, ...a); } catch (e) { return void (say.textContent = e.message); } drawChanges(); };
   const head = panelHead(c.root ? c.branch + (c.ahead ? ` ↑${c.ahead}` : '') + (c.behind ? ` ↓${c.behind}` : '') : 'Changes', iconBtn('↻', 'Look again', drawChanges), iconBtn('×', 'Close', () => toggleRight('changes'))), body = el('div', 'changes'), jobs = [];
   const section = (name, files, staged) => {
@@ -71,6 +52,7 @@ async function drawChanges() {
       name_.onclick = () => { if (openDiffs.delete(id)) box_.replaceChildren(); else { openDiffs.add(id); load(); } }; if (openDiffs.has(id)) jobs.push(load()); body.append(row, box_);
     }
   };
+  if (at) body.append(gitBar(c, at));
   if (!c.root) { body.append(el('p', 'dim', 'This folder isn’t in a git project.'), button('Start one here', () => { fill('git init', 'cmd'); })); }
   else {
     const staged = c.files.filter(f => f.x !== '.' && !f.conflict), work = c.files.filter(f => f.y !== '.' || f.conflict); section('Ready to commit', staged, true); section('Changes', work, false);
@@ -81,7 +63,7 @@ async function drawChanges() {
       const foot = el('div', 'cfoot'), b = el('div', 'btns'); b.append(go, button('Suggest a message', () => askHere('Suggest a short commit message for what is ' + (staged.length ? 'staged' : 'changed') + ' in git here. Don’t commit anything.')), button('Review with AI', () => askHere('Review my uncommitted changes in git here. Point out bugs and risky parts first. Don’t change anything.'))); foot.append(m, b, say); body.append(foot);
     }
   }
-  await Promise.all(jobs); if (me !== changesTurn || right !== 'changes') return; const old = v.querySelector('.changes'), y = old ? old.scrollTop : 0, typing = document.activeElement && document.activeElement.classList.contains('cmsg'); v.replaceChildren(head, body); body.scrollTop = y; if (typing && v.querySelector('.cmsg')) v.querySelector('.cmsg').focus();
+  await Promise.all(jobs); if (me !== changesTurn || right !== 'changes') return; const old = v.querySelector('.changes'), y = old ? old.scrollTop : 0, typing = document.activeElement && document.activeElement.classList.contains('cmsg'); v.replaceChildren(head, body); body.scrollTop = y; if (typing && v.querySelector('.cmsg')) v.querySelector('.cmsg').focus(); if ($('gname') && !gitBusy) { $('gname').focus(); }
 }
 function askHere(q) { if (!cur || !cur.inBox) return; if (cur.ask) return note(cur, 'The agent is still working in this tab.'); ask(q, {}); box.focus(); }
 function hunks(path, text) {

@@ -8,9 +8,11 @@ if ! .venv/bin/python -c 'import PyQt6.QtWebEngineWidgets' 2>/dev/null; then
   python3 -m venv .venv
   .venv/bin/python -m pip install -q -r requirements-lock.txt
 fi
+if [ "${1:-}" = "--install" ]; then exec .venv/bin/python app/updates.py; fi
 if [ "${1:-}" = "--add-to-menu" ]; then
+  if [ "$(uname)" = Darwin ]; then exec .venv/bin/python app/updates.py --menu; fi
   d="${XDG_DATA_HOME:-$HOME/.local/share}/applications"; mkdir -p "$d"
-  printf '[Desktop Entry]\nType=Application\nName=Claude Terminal\nComment=Terminal with AI help\nExec="%s/run.sh"\nIcon=utilities-terminal\nCategories=System;TerminalEmulator;\n' "$PWD" > "$d/claude-terminal.desktop"
+  printf '[Desktop Entry]\nType=Application\nName=Claude Terminal\nComment=Terminal with AI help\nExec="%s/run.sh"\nIcon=%s/app/icon.svg\nStartupWMClass=Claude Terminal\nCategories=System;TerminalEmulator;\n' "$PWD" "$PWD" > "$d/claude-terminal.desktop"
   echo "Added to your apps menu."; exit 0
 fi
 exec .venv/bin/python app/main.py "$@"

@@ -5,30 +5,39 @@ const agentTab = id => [...tabs.values()].find(t => t.ag && t.ag.id === id);
 const earlyAgent = new Map();
 const limits = {};       // how much of each plan is used
 
+// With a workspace the agent works in a project's main folder: the one the tab is in, else the one it already had, else you choose.
 function agentAsk(question, context = {}, bare = false) {
   const t = cur, m = modelOf(t && t.model);
   if (!t || !m || !question.trim()) return;
   if (t.ask) return note(t, 'The agent is still working. Stop it, or wait for it to finish.');
+  if (!opt('workspace')) return agentGo(t, m, question, context, bare, '', false);
+  bridge.cwd(t.id, cwd => {
+    const root = projectOf(cwd) || (t.ag && t.ag.root); if (root) return agentGo(t, m, question, context, bare, root, false);
+    pickProject('Which project should the agent work in? Type a new name to make one.', p => { if (tabs.has(t.id) && !t.ask) { if (cur !== t) show(t); if (t.state === 'prompt') cd(p); agentGo(t, m, question, context, bare, p, true); } }, () => { if (cur === t && !box.value) fill('# ' + question); });
+  });
+}
+// moved: the terminal is on its way to that folder too
+function agentGo(t, m, question, context, bare, root, moved) {
   t.ask = 'agent'; t.stopSoon = false;
   const a = t.answer = { who: m, question, text: '', error: '', busy: true, agent: true, tools: new Map(), texts: [], order: [], el: el('div', 'turnbox') };
   t.log.push(a); t.turns.push(a); if (t.turns.length > 50) t.turns.shift();
   const history = t.history.slice(); t.history.push({ role: 'user', text: question });
-  a.el.append(el('p', 'you', question), el('div', 'who', m.provider + (m.model ? ' · ' + m.model : '') + (t.plan ? ' · plan only' : '')));
+  a.el.append(el('p', 'you', question), el('div', 'who', m.provider + (m.model ? ' · ' + m.model : '') + (root ? ' · ' + base(root) : '') + (t.plan ? ' · plan only' : '')));
   a.body = el('div', 'steps'); a.foot = el('div', 'working'); a.foot.append(el('i'), a.doing = el('span', '', 'Starting…')); a.el.append(a.body, a.foot);
   t.feed.append(a.el); if (t.state !== 'busy') t.feed.append(t.live); toEnd(t); refresh(); dot(t);
   const say = fresh => bridge.cwd(t.id, cwd => {
     if (t.stopSoon) { t.ask = null; return agentEnd(t, a, { stopped: true }); }
-    bridge.agentSay(t.ag.id, JSON.stringify({ question, bare, history: fresh ? history : [], resume: fresh && old, context: { ...context, cwd } }), err => { if (err) agentEnd(t, a, { error: err }); });
+    bridge.agentSay(t.ag.id, JSON.stringify({ question, bare, history: fresh ? history : [], resume: fresh && old, context: { ...context, cwd: moved ? root : cwd, root } }), err => { if (err) agentEnd(t, a, { error: err }); });
   });
-  if (t.ag && t.ag.provider === m.provider) {
+  if (t.ag && t.ag.provider === m.provider && t.ag.root === root) {
     if (t.ag.model !== m.model) { bridge.agentSet(t.ag.id, 'model', m.model); t.ag.model = m.model; }
     return say(false);
   }
-  agentClose(t); const old = t.session && t.session.provider === m.provider ? t.session.id : ''; t.session = null;
-  bridge.cwd(t.id, cwd => bridge.agentStart(JSON.stringify({ ...m, cwd, plan: !!t.plan, resume: old }), r => {
+  agentClose(t); const old = t.session && t.session.provider === m.provider && (!t.root || t.root === root) ? t.session.id : ''; t.session = null;
+  bridge.cwd(t.id, cwd => bridge.agentStart(JSON.stringify({ ...m, cwd: root || cwd, plan: !!t.plan, resume: old }), r => {
     r = JSON.parse(r); if (r.error) return agentEnd(t, a, { error: r.error });
     if (!tabs.has(t.id)) return bridge.agentClose(r.id);
-    t.ag = { id: r.id, provider: m.provider, model: m.model };
+    t.ag = { id: r.id, provider: m.provider, model: m.model, root }; t.root = root;
     for (const ev of earlyAgent.get(r.id) || []) onAgent(r.id, ev);
     earlyAgent.delete(r.id); if (t.ag) say(true);
   }));
@@ -50,6 +59,8 @@ function onAgent(id, s) {
     a.part.text += ev.text; a.text += ev.text; a.part.el.replaceChildren(...drawText(a.part.text, true));
   } else if (ev.t === 'note') a.body.append(el('p', 'dim', ev.text));
   else if (ev.t === 'tool') { a.part = null; toolCard(t, a, ev); a.doing.textContent = 'Working…'; }
+  else if (ev.t === 'checking') a.doing.textContent = 'The manager is checking this…';
+  else if (ev.t === 'blocked') blockedCard(t, a, ev);
   else if (ev.t === 'ask') askCard(t, a, ev);
   else if (ev.t === 'unask') { const c = [...a.tools.values()].find(x => x.req === ev.req); if (c) settle(t, c, 'no', 'Cancelled'); }
   else if (ev.t === 'result') {
@@ -128,18 +139,23 @@ function askCard(t, a, ev) {
   const c = a.tools.get(ev.id) || toolCard(t, a, { id: ev.id || ev.req, name: ev.name, input: ev.input });
   c.req = ev.req; c.input = ev.input; settle(t, c, 'ask', 'Needs your OK');
   const row = c.ask = el('div', 'task'), btn = (cls, text, tip, fn) => { const b = el('button', cls, text); b.title = tip; b.onclick = fn; row.append(b); return b; };
-  const plan = ev.name === 'ExitPlanMode', file = ['Edit', 'Write', 'NotebookEdit', 'Patch'].includes(ev.name);
+  const k = ev.check || {}, plan = ev.name === 'ExitPlanMode', file = ['Edit', 'Write', 'NotebookEdit', 'Patch'].includes(ev.name);
   btn('main', plan ? 'Start' : ev.name === 'Bash' ? 'Run' : 'Allow', keyOf('approve'), () => decide(t, true));
   if (ev.name === 'Bash' && !ev.fixed) btn('', 'Edit', 'Change the command first', e => {
     if (c.edit) return; c.edit = el('textarea', 'tcode'); c.edit.value = ev.input.command; c.edit.rows = Math.min(12, ev.input.command.split('\n').length + 1); c.edit.spellcheck = false; c.code.replaceWith(c.edit); c.edit.focus(); e.target.remove();
   });
   btn('', plan ? 'Keep planning' : 'Skip', 'Esc', () => decide(t, false));
-  if (!plan) btn('', file ? 'Allow all edits here' : ev.name === 'Bash' ? 'Always run this one' : 'Always allow this tool', 'Until this conversation ends', () => decide(t, true, true));
+  if (!plan && !k.once) btn('', file ? 'Allow all edits here' : ev.name === 'Bash' ? 'Always run this one' : 'Always allow this tool', 'Until this conversation ends', () => decide(t, true, true));
   const w = ev.name === 'Bash' ? [...new Set(RISKY.filter(r => r[0].test(ev.input.command || '')).map(r => r[1]))] : [];
   if (w.length) row.append(el('span', 'warn', '⚠ ' + w.join(', ')));
+  if (k.why) row.append(el('span', 'judged v-' + (k.verdict || 'rule'), (k.by === 'manager' ? k.verdict === 'fine' ? 'Manager: fine. ' : 'Manager: your call. ' : '') + k.why));
   c.el.append(row); t.pending = c; a.doing.textContent = 'Waiting for you';
   if (t !== cur || !document.hasFocus()) { if (opt('notifyAsk')) bridge.notify('The agent needs your OK', ev.name === 'Bash' ? ev.input.command : (VERBS[ev.name] || ev.name) + ' ' + (ev.input.file_path ? short(ev.input.file_path) : c.el.querySelector('.twhat').textContent)); }
   dot(t); if (t === cur) refresh();
+}
+function blockedCard(t, a, ev) {
+  const c = a.tools.get(ev.id); if (!c) return; c.refused = true; settle(t, c, 'no', 'Blocked'); a.doing.textContent = 'Working…';
+  const row = el('div', 'task'); row.append(el('span', 'judged v-block', (ev.by === 'manager' ? 'Blocked by the manager: ' : 'Blocked by a fixed rule: ') + ev.why)); if (ev.key) row.append(overruleButton(ev.root, ev.key)); c.el.append(row);
 }
 // message: typed instead of an answer, "no, do this instead"
 function decide(t, allow, always = false, message = '') {

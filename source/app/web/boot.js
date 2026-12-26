@@ -9,7 +9,10 @@ new QWebChannel(qt.webChannelTransport, ch => {
     if (t.agent && code && !t.closing) { t.dead = true; t.term.write(`\r\n[ended with code ${code}. Close this tab with Ctrl+Shift+W]\r\n`); return; }
     drop(t);
   });
-  bridge.ai.connect(onAi);
+  bridge.secret.connect((id, on) => { const t = tabs.get(id); if (t) { t.hush = on; secretLook(t); } });
+  setInterval(() => { for (const t of cur ? panesOf(cur.g) : []) if (t !== cur && t.state === 'busy') drawStill(t); }, 5000);      // how long it has been running
+  bridge.photoPicked.connect(usePhoto); bridge.folderPicked.connect(useWorkspace);
+  bridge.ai.connect(onAi); bridge.cartState.connect(onCart); bridge.cartWanted.connect(cartWanted);
   bridge.completed.connect(onCompleted);
   bridge.agentEvent.connect(onAgent);
   bridge.ran.connect((n, s) => { const f = calls.get(n); calls.delete(n); if (f) f(JSON.parse(s)); });
@@ -17,7 +20,7 @@ new QWebChannel(qt.webChannelTransport, ch => {
   bridge.settings(s => {
     prefs = JSON.parse(s);
     bridge.about(a => {
-      info = JSON.parse(a); apply(); edges();
+      info = JSON.parse(a); apply(); edges(); if (opt('ghPicture')) loadAccount(); if (opt('updCheck')) { updCheck().catch(() => {}); setInterval(() => updCheck().catch(() => {}), 6 * 36e5); }
       bridge.history(h => cmds = JSON.parse(h)); bridge.commands(c => programs = new Set(JSON.parse(c)));
       bridge.findModels(); pickModel();
       bridge.savedTabs(r => {                          // one after the other, so they keep their order

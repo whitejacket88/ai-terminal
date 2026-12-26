@@ -6,7 +6,8 @@ os.environ.pop("NO_COLOR", None)
 import json, time
 import pytest
 from PyQt6.QtWidgets import QApplication
-import main, providers
+import main, providers, system
+system.no_dock_icon()
 
 
 def pytest_configure(config):
@@ -54,6 +55,14 @@ for line in sys.stdin:
 '''
 
 
+SHELL = os.environ.get("CT_TEST_SHELL") or ("/bin/zsh" if system.MAC else "/bin/bash")
+ZSH = SHELL.endswith("zsh")
+
+
+@pytest.fixture(autouse=True)
+def no_real_trash(monkeypatch): monkeypatch.setattr(system, "TRASH", ["gio", "trash", "--"])      # the tests bring their own gio
+
+
 @pytest.fixture(scope="module")
 def qapp(): yield QApplication.instance() or QApplication(["claude-terminal"])
 
@@ -64,10 +73,13 @@ def ui(qapp, tmp_path, monkeypatch, request):
     (tmp_path / "bin").mkdir(); f = tmp_path / "bin/claude"; f.write_text(FAKE); (tmp_path / 'bin/fake_agent').write_text(AGENT); f.chmod(0o755)
     # the two Kali habits that break simple shell integrations
     (tmp_path / ".bashrc").write_text("PS1='\\n$ '\nPROMPT_COMMAND='PROMPT_COMMAND=echo'\n")
-    monkeypatch.setenv("HOME", str(tmp_path)); monkeypatch.setenv("SHELL", "/bin/bash"); monkeypatch.delenv("XDG_DATA_HOME", raising=False)
+    monkeypatch.setenv("HOME", str(tmp_path)); monkeypatch.setenv("SHELL", SHELL); monkeypatch.delenv("ZDOTDIR", raising=False); monkeypatch.delenv("HISTFILE", raising=False); monkeypatch.delenv("XDG_DATA_HOME", raising=False); monkeypatch.setenv("GH_CONFIG_DIR", str(tmp_path / "gh"))
+    for k in ("GH_TOKEN", "GITHUB_TOKEN"): monkeypatch.delenv(k, raising=False)
     monkeypatch.setenv("PATH", f"{tmp_path}/bin:/usr/bin:/bin")
     monkeypatch.setattr(main, "CONFIG", tmp_path / "cfg/settings.json")
     (tmp_path / "cfg").mkdir(); (tmp_path / "cfg/settings.json").write_text(json.dumps({"classic": classic, "agentMode": bool(request.node.get_closest_marker("agent"))}))
+    (tmp_path / ".zshrc").write_text("PROMPT='%# '\nprecmd() { PROMPT='mine %# ' }\n")
+    (tmp_path / ".zsh_history").write_text(": 1700000000:0;echo old one\nls -la\n")
     (tmp_path / ".bash_history").write_text("#1700000000\necho old one\necho old one\nls -la\n")
     monkeypatch.setattr(providers, "OLLAMA", "http://127.0.0.1:9")
     errors = []; monkeypatch.setattr(main.Page, 'javaScriptConsoleMessage', lambda self, level, m, line, src: errors.append(f'{m} ({os.path.basename(src)}:{line})'))
@@ -86,7 +98,8 @@ def ui(qapp, tmp_path, monkeypatch, request):
             while time.time() < end:
                 assert not errors, errors[:4]
                 if v := self.js(f"return typeof cur !== 'undefined' && !!({code})"): return v
-                time.sleep(.03)
+                rest = time.time() + .03             # keep the app going meanwhile
+                while time.time() < rest: qapp.processEvents(); time.sleep(.002)
             raise AssertionError(f"never true: {code}\n" + str(self.js("return cur && [cur.state, cur.typed, cur.blocks.length, read(cur,0,40)]")))
         def type(self, s): self.js(f"cur.term.input({json.dumps(s)}, true)")
         def key(self, k, **mods):

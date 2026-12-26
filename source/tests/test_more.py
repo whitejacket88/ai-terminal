@@ -167,3 +167,9 @@ def test_input_stays_at_the_top(ui):
     ui.put("ec"); ui.key("Tab"); ui.until("!$('menu').hidden"); assert ui.js("const m=$('menu').getBoundingClientRect(), p=cur.pane.getBoundingClientRect(); return m.top>=document.querySelector('#line').getBoundingClientRect().bottom && m.bottom<=p.bottom")
     ui.key("Escape"); ui.js("put('inputAt','flow')"); ui.until("atEnd(cur)"); assert top(B % -1) > top(B % -2) and top() > 100
     ui.js("put('inputAt','bottom')"); assert ui.js("return cur.pane.getBoundingClientRect().bottom-document.querySelector('footer').getBoundingClientRect().bottom") < 2
+
+def test_settings_sit_in_the_middle_of_a_wide_window(ui):
+    ui.js("openSettings('look')"); at = "const n=document.querySelector('#settings nav').getBoundingClientRect(), r=[...$('setrows').children].map(e=>e.getBoundingClientRect()); return [n.left, innerWidth-Math.max(...r.map(x=>x.right)), innerWidth, $('setrows').getBoundingClientRect().right]"
+    ui.win.resize(1900, 900); ui.until("innerWidth>1800"); left, right, w, edge = ui.js(at); assert left > 300 and abs(left - right) < 40 and abs(edge - w) < 2      # the scrollbar stays at the window's edge
+    ui.js("document.body.classList.add('vertical')"); left, right, *_ = ui.js(at); assert abs(left - 190 - right) < 40; ui.js("document.body.classList.remove('vertical')")
+    ui.win.resize(900, 700); ui.until("innerWidth<1000"); assert ui.js(at)[0] < 2

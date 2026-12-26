@@ -83,6 +83,7 @@ def test_shortcuts_can_be_changed(ui):
 def test_menus_tabs_and_saved_commands(ui):
     ui.do("cd /tmp"); ui.until("cur.place.cwd==='/tmp'")
     ui.js("$('me').click()"); assert "Settings" in ui.js("return document.querySelector('.popup').textContent"); ui.js("closePopup()")
+    assert ui.js("return [...document.querySelectorAll('header button')].filter(b=>b.title==='Settings').length") == 0      # only in the menu
     ui.js("$('more').click(); [...document.querySelectorAll('.popup button')][0].click()"); ui.until("tabs.size===2 && cur.place.cwd==='/tmp'")
     ui.js("cur.name='build'; title(cur, cur.auto); cur.color='2'; tint(cur); saveTabs(); window.t0=Date.now()"); ui.until("Date.now()-t0>600")
     tabs = json.loads((ui.home / "cfg/state.json").read_text())["tabs"]; assert tabs == [{"cwd": "/tmp", "name": "", "color": ""}, {"cwd": "/tmp", "name": "build", "color": "2"}]
@@ -95,15 +96,17 @@ def test_menus_tabs_and_saved_commands(ui):
 
 def test_restore_tabs(qapp, tmp_path, monkeypatch):
     import main
+    monkeypatch.setenv("HOME", str(tmp_path)); monkeypatch.setenv("GH_CONFIG_DIR", str(tmp_path / "gh")); monkeypatch.delenv("XDG_DATA_HOME", raising=False); said = []; monkeypatch.setattr(main.Page, "javaScriptConsoleMessage", lambda self, level, m, line, src: said.append(f"{m} ({src}:{line})"))
     monkeypatch.setattr(main, "CONFIG", tmp_path / "settings.json"); (tmp_path / "settings.json").write_text("{broken")
     (tmp_path / "state.json").write_text(json.dumps({"tabs": [{"cwd": "/usr", "name": "one", "color": "1"}, {"cwd": "/gone", "name": "", "color": ""}], "window": [900, 600, False]}))
     w = main.Window(); w.show(); got = []; end = time.time() + 12
     while time.time() < end and got[-1:] != ['["one","/usr",2,"prompt"]']:
-        w.page.runJavaScript("typeof cur==='undefined'||!cur?'':JSON.stringify([heads()[0].tab.label.textContent, heads()[0].tab.place.cwd, tabs.size, cur.state])", got.append); qapp.processEvents(); time.sleep(.03)
+        w.page.runJavaScript("(()=>{try{return typeof cur==='undefined'||!cur?'':JSON.stringify([heads()[0].tab.label.textContent, heads()[0].tab.place.cwd, tabs.size, cur.state])}catch(e){return String(e)}})()", got.append); qapp.processEvents(); time.sleep(.03)
+    last = got[-1:]          # closing answers what was still being asked with None
     size, broken = w.width(), (tmp_path / "settings.broken").exists(); w.bridge.closing = True
     for t in list(w.bridge.tabs.values()): t.close()
     w.close(); w.dispose()
-    assert got[-1] == '["one","/usr",2,"prompt"]' and size == 900 and broken
+    assert last == ['["one","/usr",2,"prompt"]'] and size == 900 and broken, (got[-2:], said, size, broken)
 
 
 def test_size_slider(ui):

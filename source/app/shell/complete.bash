@@ -1,5 +1,8 @@
 # complete.bash <command line up to the cursor>: what Tab would offer, one per line, using the system's bash-completion.
-. /usr/share/bash-completion/bash_completion 2>/dev/null || exit 0
+for d in /usr /opt/homebrew /usr/local /opt/local; do
+  . $d/share/bash-completion/bash_completion 2>/dev/null && found=1 && break
+done
+[ -n "$found" ] || exit 0
 COMP_WORDBREAKS=${COMP_WORDBREAKS//[:=]/}
 COMP_LINE=$1 COMP_POINT=${#1} COMP_TYPE=9 COMP_KEY=9
 read -ra COMP_WORDS <<<"$1"

@@ -18,11 +18,13 @@ import urllib.request
 from collections.abc import Callable
 from pathlib import Path
 
+import system
+
 OLLAMA = "http://127.0.0.1:11434"
 CLAUDE_MODELS = ["default", "opus", "sonnet", "haiku", "fable"]
 _KEYS = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "OPENAI_API_KEY", "CODEX_API_KEY", "OLLAMA_API_KEY")
 
-SYSTEM = """You are the assistant inside a terminal app on Linux. Be brief and use plain words.
+SYSTEM = f"""You are the assistant inside a terminal app on {'macOS' if system.MAC else 'Linux'}. Be brief and use plain words.
 When the user wants something done, give ONE command (or a short script) in a single ```sh block, then at most
 two sentences on what it does. Point out anything that deletes, overwrites or needs sudo.
 When asked to explain or fix a failed command, say what went wrong first, then give the corrected command.
@@ -78,7 +80,9 @@ def clean_env() -> dict:
 
 
 def build_prompt(history: list[dict], question: str, context: dict) -> str:
-    parts = [f"Folder: {context.get('cwd', '')}\nShell: bash on Linux"]
+    parts = [f"Folder: {context.get('cwd', '')}\nShell: {os.path.basename(system.shell())} on {'macOS' if system.MAC else 'Linux'}"]
+    if context.get("root") and context["root"] != context.get("cwd"):
+        parts[0] += f"\nProject folder: {context['root']}"
     for b in context.get("blocks", [])[-6:]:
         out = b.get("output", "")
         out = out if len(out) <= 12000 else out[:3000] + "\n[... middle left out ...]\n" + out[-9000:]
@@ -96,7 +100,8 @@ def build_prompt(history: list[dict], question: str, context: dict) -> str:
 class Ask:
     """One question, answered in a background thread. on_event(kind, text): kind is text, error or done."""
 
-    def __init__(self, provider: str, model: str, prompt: str, on_event: Callable[[str, str], None]):
+    def __init__(self, provider: str, model: str, prompt: str, on_event: Callable[[str, str], None], system: str = SYSTEM):
+        self.system = system
         self.provider, self.model, self.prompt, self.on_event = provider, model, prompt, on_event
         self._stopped = False
         self._proc = None
@@ -159,7 +164,7 @@ class Ask:
     def _claude(self) -> None:
         argv = ["claude", "-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages",
                 "--tools", "", "--strict-mcp-config", "--setting-sources", "", "--no-session-persistence",
-                "--system-prompt", SYSTEM]
+                "--system-prompt", self.system]
         if self.model and self.model != "default":
             argv += ["--model", self.model]
         got, failed = False, ""
@@ -185,7 +190,7 @@ class Ask:
         argv = ["codex", "exec", "--json", "--ephemeral", "--skip-git-repo-check", "-s", "read-only"]
         if self.model and self.model != "default":
             argv += ["-m", self.model]
-        self.prompt = SYSTEM + "\nAnswer with text only: do not run commands or read files.\n\n" + self.prompt
+        self.prompt = self.system + "\nAnswer with text only: do not run commands or read files.\n\n" + self.prompt
         failed = ""
         try:
             for ev in self._lines(argv + ["-"]):
@@ -202,7 +207,7 @@ class Ask:
 
     def _ollama(self) -> None:
         body = {"model": self.model, "stream": True,
-                "messages": [{"role": "system", "content": SYSTEM}, {"role": "user", "content": self.prompt}]}
+                "messages": [{"role": "system", "content": self.system}, {"role": "user", "content": self.prompt}]}
         req = urllib.request.Request(OLLAMA + "/api/chat", json.dumps(body).encode(), {"Content-Type": "application/json"})
         try:
             with _local().open(req, timeout=300) as r:   # a big model can take minutes to load
@@ -252,13 +257,15 @@ def available() -> list[dict]:
     except (OSError, ValueError, KeyError):
         note = "not running" if shutil.which("ollama") else "not installed"
     out.append({"provider": "ollama", "label": "Ollama", "models": models, "note": note})
+    # only in a tab of its own: the page doesn't offer it for questions
+    out.append({"provider": "grok", "label": "Grok", "models": [], "note": "" if shutil.which("grok") else "not installed", "own": True})
     return out
 
 
 def agent_argv(provider: str, model: str, prompt: str) -> list[str]:
     """The provider's own full-screen agent. It asks before it changes anything (its own permission settings apply)."""
-    if provider not in ("claude", "codex"):
-        raise AskError("Agent mode needs Claude or Codex.")
+    if provider not in ("claude", "codex", "grok"):
+        raise AskError("Agent mode needs Claude, Codex or Grok.")
     argv = [provider]
     if model and model != "default":
         argv += ["--model", model]

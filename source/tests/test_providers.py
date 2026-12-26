@@ -1,4 +1,4 @@
-import json, os, stat, threading
+import json, os, stat, sys, threading
 import http.server
 import pytest
 import providers as P
@@ -86,3 +86,13 @@ def test_redact():
 def test_agent_prompt_cannot_become_an_option():
     assert P.agent_argv("claude", "opus", "--dangerously-skip-permissions")[-1].startswith(" ")
     with pytest.raises(P.AskError): P.agent_argv("ollama", "x", "")
+
+
+@pytest.mark.skipif(sys.platform == "darwin", reason="macOS has no apps menu: see test_system.py")
+def test_menu_entry_and_icon(tmp_path):
+    import os, pathlib, shutil, subprocess
+    root = pathlib.Path(__file__).resolve().parent.parent; app = tmp_path / "my apps/ct"; (app / "app").mkdir(parents=True); (app / ".venv/bin").mkdir(parents=True)
+    shutil.copy(root / "run.sh", app); shutil.copy(root / "app/icon.svg", app / "app"); (app / ".venv/bin/python").write_text("#!/bin/sh\nexit 0\n"); (app / ".venv/bin/python").chmod(0o755)
+    subprocess.run(["bash", str(app / "run.sh"), "--add-to-menu"], check=True, env={**os.environ, "XDG_DATA_HOME": str(tmp_path / "data")}, capture_output=True)
+    e = dict(l.split("=", 1) for l in (tmp_path / "data/applications/claude-terminal.desktop").read_text().splitlines() if "=" in l)
+    assert e["Exec"] == f'"{app}/run.sh"' and pathlib.Path(e["Icon"]).is_file() and "<svg" in pathlib.Path(e["Icon"]).read_text()

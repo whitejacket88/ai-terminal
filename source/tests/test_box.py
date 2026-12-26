@@ -1,6 +1,7 @@
 """The Warp-style tab: one box, blocks and conversation in one scroll."""
 import json, os, time
 import completion
+from conftest import ZSH
 
 
 def feed(ui): return ui.js("return [...cur.feed.children].filter(c=>c!==cur.live).map(c=>c.className.split(' ')[0])")
@@ -17,7 +18,7 @@ def test_commands_become_blocks(ui):
     out = ui.do("seq 1 60000")[2]; assert out.endswith("59999\n60000") and out.count("\n") > 9000
     assert ui.do("printf '<img src=x onerror=alert(1)>\\e[31mred\\e[0m'")[2] == "<img src=x onerror=alert(1)>red"
     assert ui.js("return [cur.feed.querySelectorAll('img').length, cur.blocks.at(-1).pre.querySelector('span').style.color!=='']") == [0, True]
-    code, out = ui.do("echo )")[1:]; assert code != 0 and "syntax error" in out      # bash refused it: still a block
+    code, out = ui.do("echo )")[1:]; assert code != 0 and ("syntax error" in out or "parse error" in out)      # bash refused it: still a block
     ui.do("cd /tmp"); ui.until("cur.place.short==='/tmp' && cur.label.textContent==='tmp'")
     ui.put("clear"); ui.key("Enter"); ui.until("cur.blocks.length===0 && cur.state==='prompt'")
 
@@ -30,7 +31,7 @@ def test_unfinished_command_comes_back(ui):
 
 
 def test_programs_get_the_keyboard(ui):
-    ui.put("read -p 'name? ' n; echo hi $n"); ui.key("Enter")
+    ui.put("read 'n?name? '; echo hi $n" if ZSH else "read -p 'name? ' n; echo hi $n"); ui.key("Enter")
     ui.until("cur.state==='busy' && read(cur,0,3).includes('name?')")
     assert ui.js("return document.activeElement===cur.term.textarea")
     assert ui.js("return cur.live.clientHeight") < 60                                 # only as tall as its output

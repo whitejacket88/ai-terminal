@@ -53,9 +53,15 @@ function goPane(dir) {
   const l = panesOf(cur.g).filter(t => t !== cur).map(t => [t, t.pane.getBoundingClientRect()]).filter(([, r]) => ({ left: r.right <= a.left + 9, right: r.left >= a.right - 9, up: r.bottom <= a.top + 9, down: r.top >= a.bottom - 9 })[dir]);
   l.sort((x, y) => Math.hypot(mid(x[1])[0] - m[0], mid(x[1])[1] - m[1]) - Math.hypot(mid(y[1])[0] - m[0], mid(y[1])[1] - m[1])); if (l.length) show(l[0][0]);
 }
+const ago = ms => ms < 6e4 ? Math.floor(ms / 1000) + ' s' : ms < 36e5 ? Math.floor(ms / 6e4) + ' min' : Math.floor(ms / 36e5) + ' h ' + Math.floor(ms % 36e5 / 6e4) + ' min';
 function drawStill(t) {                    // the input line of a pane you're not using
   if (t === cur || !t.still) return;
-  t.still.hidden = !(t.inBox && !fullScreen(t) && t.state === 'prompt'); t.still.replaceChildren(...promptParts(t), t.draft || ''); layout(t);
+  const was = t.still.hidden, ready = t.state === 'prompt', run = t.state === 'busy' && t.run;
+  t.still.hidden = !(t.secret || t.inBox && !fullScreen(t) && (ready || run)); t.still.classList.toggle('needs', !!t.secret); t.still.classList.toggle('runs', !t.secret && !ready);
+  if (t.secret) t.still.replaceChildren('Waiting for your password: click here, then type it');
+  else if (run) t.still.replaceChildren(`Running: ${run.command.split('\n')[0]} · ${ago(Date.now() - run.at)}`);
+  else t.still.replaceChildren(...promptParts(t), t.draft || '');
+  if (was !== t.still.hidden) size(t); else layout(t);
 }
 // saving and restoring a tab's layout
 const treeOf = n => {

@@ -7,6 +7,8 @@ import signal
 import subprocess
 from pathlib import Path
 
+import system
+
 HELPER = Path(__file__).resolve().parent / "shell" / "complete.bash"
 _SPECIAL = re.compile(r"([\s'\"\\$`&|;<>()\[\]{}*?!#~])")
 
@@ -40,8 +42,10 @@ def _files(word: str, cwd: str, only_dirs: bool) -> list[str]:
 
 
 def _from_bash(segment: str, cwd: str) -> list[str]:
+    if not (bash := system.bash()):
+        return []
     try:
-        p = subprocess.Popen(["bash", "--norc", str(HELPER), segment], cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+        p = subprocess.Popen([bash, "--norc", str(HELPER), segment], cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                              stderr=subprocess.DEVNULL, text=True, errors="replace", start_new_session=True)
     except OSError:
         return []
@@ -75,10 +79,17 @@ def complete(line: str, cwd: str, names: list[str]) -> dict:
     return {"start": start, "items": items[:300]}
 
 
+def _zsh_lines(data: bytes) -> list[str]:
+    """zsh writes some bytes in two parts (0x83, then the byte xor 32), may put the time first, and ends the lines of one command with a backslash"""
+    text = re.sub(rb"\x83(.)", lambda m: bytes([m[1][0] ^ 32]), data, flags=re.S).decode("utf-8", "replace")
+    return [re.sub(r"^: \d+:\d+;", "", x).replace("\\\n", "\n") for x in re.split(r"(?<!\\)\n", text)]
+
+
 def history(limit: int = 3000) -> list[str]:
-    """Commands from bash's history file, oldest first, each once."""
+    """Commands from the shell's history file, oldest first, each once."""
     try:
-        lines = Path(os.environ.get("HISTFILE") or Path.home() / ".bash_history").read_text(errors="replace").splitlines()
+        f = system.history_file()
+        lines = _zsh_lines(f.read_bytes()) if "zsh" in f.name or "zhist" in f.name else f.read_text(errors="replace").splitlines()
     except OSError:
         return []
     seen = dict.fromkeys(x for x in reversed(lines) if x.strip() and not re.fullmatch(r"#\d+", x))

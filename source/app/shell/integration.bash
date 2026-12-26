@@ -1,7 +1,12 @@
 # Loaded instead of ~/.bashrc by the app (bash --rcfile). Loads your own setup, then adds invisible
 # marks (OSC 133) around each prompt and command, so the app can show commands as blocks.
 [ -f /etc/bash.bashrc ] && . /etc/bash.bashrc
-[ -f ~/.bashrc ] && . ~/.bashrc
+if [[ $OSTYPE == darwin* ]]; then     # on macOS a terminal's shell is a login shell: that is where Homebrew sets PATH
+  [ -f /etc/profile ] && . /etc/profile
+  for __ct_f in ~/.bash_profile ~/.bash_login ~/.profile ~/.bashrc; do [ -f "$__ct_f" ] && { . "$__ct_f"; break; }; done; unset __ct_f
+else
+  [ -f ~/.bashrc ] && . ~/.bashrc
+fi
 __ct_k=$CT_NONCE; __ct_box=$CT_BOX; unset CT_NONCE CT_BOX    # marks without this key are ignored: a printed file can't fake a block
 __ct_done() {
   local e=$? v=${VIRTUAL_ENV##*/}
@@ -25,8 +30,9 @@ else
     return $e
   }
 fi
+. "${BASH_SOURCE[0]%/*}/agents.sh"
 __ct_names() {                      # your aliases and functions, so they aren't mistaken for the start of a sentence
-  local e=$? n; n=$(compgen -abk -A function | grep -v '^_' | base64 -w0)
+  local e=$? n; n=$(compgen -abk -A function | grep -v '^_' | base64 | tr -d '\n')
   [ "$n" = "$__ct_last" ] || { __ct_last=$n; printf '\e]133;N;%s;k=%s\a' "$n" "$__ct_k"; }
   return $e
 }

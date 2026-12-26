@@ -46,7 +46,7 @@ def test_tabs_agent_and_close(ui):
     assert ui.run("pwd")[2] == "/usr/share"
     ui.js("$('ask').value='do it'; $('agent').click()")
     ui.until("tabs.size===3 && cur.dead")                                                # a failed agent stays readable
-    assert "AGENT do it" in ui.js("return read(cur,0,20)")
+    t = ui.js("return read(cur,0,80)"); assert "AGENT" in t and "Claude Terminal" in t and "do it" in t
     ui.js("closeTab(cur)"); ui.until("tabs.size===2")
     ui.js("closeTab(cur)"); ui.until("tabs.size===1 && cur")
     ui.type("exit\r")
