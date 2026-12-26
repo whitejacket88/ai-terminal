@@ -124,3 +124,29 @@ def test_the_ai_is_told_the_right_system(monkeypatch):
 def test_new_project_never_opens_one_with_a_similar_name(ui, ws):
     ui.js("toggleLeft('files'); showProjects()"); ui.until("$('newproject')"); ui.js("$('newproject').click()"); pick(ui, "alp")
     ui.until(f"cur.place.cwd==={json.dumps(str(ws / 'alp'))}"); assert (ws / "alp").is_dir()
+
+
+def rows(ui): return ui.js("return [...document.querySelectorAll('#side .tree .file')].map(r=>r.dataset.path)")
+
+def test_files_shows_the_folder_of_a_tab_that_runs_an_agent(ui, ws):     # it stayed on whatever was there, such as your notes
+    go(ui, ws / "alpha"); launch(ui, "Codex"); assert started(ui, "codex") == str(ws / "alpha")
+    ui.js("toggleLeft('notes')"); ui.until("$('noteq')"); ui.js("$('h-files').click()")
+    ui.until(f"!$('noteq') && document.querySelector('#side .tree .file')?.dataset.path==={json.dumps(str(ws / 'alpha/src'))}")
+
+
+def test_files_shows_what_an_agent_makes_by_itself(ui, ws):              # nobody ran a command here
+    go(ui, ws / "alpha"); launch(ui, "Codex"); started(ui, "codex"); ui.js("toggleLeft('files')"); ui.until("document.querySelector('#side .tree .file')")
+    (ws / "alpha/server.js").write_text("x"); ui.until("[...document.querySelectorAll('#side .file')].some(r=>r.dataset.path.endsWith('/alpha/server.js'))")
+    ui.js(f"openRow({json.dumps(str(ws / 'alpha/src'))}, true)"); ui.until("openDirs.size===1"); (ws / "alpha/src/in.txt").write_text("x"); ui.until("[...document.querySelectorAll('#side .file')].some(r=>r.dataset.path.endsWith('/src/in.txt'))")
+    ui.js("showProjects()"); ui.until("$('newproject')"); (ws / "omega").mkdir(); ui.until("[...document.querySelectorAll('#side .project')].some(r=>r.dataset.path.endsWith('/omega'))")
+
+
+def test_files_leaves_you_alone_when_nothing_changed(ui, ws):            # no redraw under your mouse, and never while you type a name
+    go(ui, ws / "alpha"); ui.js("toggleLeft('files')"); ui.until("document.querySelector('#side .tree .file')"); import time; end = time.time() + 1
+    while time.time() < end: ui.js("return 1")                         # the cd itself draws once more
+    ui.js("window.R=document.querySelector('#side .tree'); window.D=0; const f=drawFiles; drawFiles=()=>{D++; return f()}"); end = time.time() + 4
+    while time.time() < end: ui.js("return 1")
+    assert ui.js("return D===0 && R===document.querySelector('#side .tree')")
+    ui.js("startNew(filesRoot, false)"); ui.until("$('fname')"); ui.js("$('fname').value='half'"); (ws / "alpha/other.txt").write_text("x"); end = time.time() + 3.5
+    while time.time() < end: ui.js("return 1")
+    assert ui.js("return $('fname') && $('fname').value") == "half"

@@ -28,7 +28,7 @@ function openTab(agent, o = {}) {
     tabs.set(t.id, t);
     pane.addEventListener('mousedown', () => { if (cur !== t && !setOpen) show(t); }, true); pane.addEventListener('mouseenter', () => { if (opt('focusMouse') && cur && cur !== t && cur.g === g && !document.querySelector('.dragging') && mayFocus()) show(t); });
     if (t.head.isConnected) ; else if (cur && cur.head && opt('newPlace') === 'next' && !o.restored) cur.head.after(t.head); else $('tabs').append(t.head);
-    tint(t); wire(t); show(t); if (o.done) o.done();
+    tint(t); wire(t); show(t); if (agent) agentPlace(t); if (o.done) o.done();
     t.watch = new ResizeObserver(() => requestAnimationFrame(() => { if (!tabs.has(t.id)) return; layout(t); const s = pane.clientWidth + 'x' + pane.clientHeight; if (s !== t.was) { t.was = s; if (t === cur) refresh(); size(t); } })); t.watch.observe(feed); t.watch.observe(pane);
     if (o.chat) bringBack(t, o.chat);
     for (const b of (early.get(t.id) || [])) feed_(t, b);
@@ -457,7 +457,7 @@ $('terms').addEventListener('mouseup', e => {
   else if (e.button === 0 && opt('copySelect')) setTimeout(copySel, 10);
 });
 for (const b of document.querySelectorAll('[data-w]')) b.onclick = () => bridge.windowDo(b.dataset.w);
-$('drag').onmousedown = e => { if (e.button === 0 && e.detail === 1) bridge.windowDo('move'); };
+$('drag').onmousedown = e => { if (!info.mac) e.preventDefault(); if (e.button === 0 && e.detail === 1) bridge.windowDo('move'); };
 $('drag').ondblclick = () => bridge.windowDo('max');
 function edges() {                                           // without a system title bar, the window's edges are ours too
   $('win').hidden = opt('frame'); if (opt('frame')) return;

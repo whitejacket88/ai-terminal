@@ -7,7 +7,7 @@ function projectOf(path) {
   const ws = opt('workspace'); if (!ws || !path || !path.startsWith(withSlash(ws))) return '';
   const name = path.slice(withSlash(ws).length).split('/')[0]; return name && name[0] !== '.' ? withSlash(ws) + name : '';
 }
-async function projects() { const ws = opt('workspace'); return (await call('files', ws)).filter(f => f.dir && f.name[0] !== '.').map(f => ({ name: f.name, path: withSlash(ws) + f.name })); }
+async function projects(seen) { const ws = opt('workspace'), l = await call('files', ws); if (seen) seen.set(ws, namesOf(l)); return l.filter(f => f.dir && f.name[0] !== '.').map(f => ({ name: f.name, path: withSlash(ws) + f.name })); }
 
 // Pick a project, or type a new name to make one. done(path); cancelled() if you leave it.
 async function pickProject(title, done, cancelled = () => {}, onlyNew = false) {
@@ -38,10 +38,10 @@ function workspaceBar() {
   d.append(b, iconBtn('…', 'Change the workspace', () => under(d.lastChild, [{ text: 'Choose another folder…', run: () => bridge.pickFolder() }, { text: 'Stop using a workspace', hint: 'keeps the folder', run: () => { put('workspace', ''); projectsOpen = false; drawFiles(); } }], true)));
   return d;
 }
-async function projectList() {
+async function projectList(seen) {
   const list = el('div', 'tree'), here = projectOf(cur && (cur.project || cur.place.cwd)); let l = [];
   const add = button('+ New project', () => pickProject('Name of the new project', openProject, undefined, true)); add.id = 'newproject'; list.append(add);
-  try { l = await projects(); } catch (e) { list.append(el('p', 'err', 'This folder can’t be opened: ' + e.message)); return list; }
+  try { l = await projects(seen); } catch (e) { list.append(el('p', 'err', 'This folder can’t be opened: ' + e.message)); return list; }
   for (const p of l) {
     const r = el('button', 'file dir project' + (p.path === here ? ' picked' : '')); r.dataset.path = p.path; r.title = p.path; r.append(el('i', '', '▸'), el('span', '', p.name)); r.onclick = () => openProject(p.path);
     r.onmouseup = e => { if (e.button === 2) { e.stopPropagation(); popup(e.clientX, e.clientY, [{ text: 'Open here', run: () => openProject(p.path) }, { text: 'Open in a new tab', run: () => openTab(null, { cwd: p.path }) }, null, { text: 'Open in the system’s file manager', run: () => bridge.openPath(p.path) }, { text: 'Copy path', run: () => bridge.copy(p.path) }]); } };

@@ -83,3 +83,29 @@ def test_a_password_goes_to_the_right_pane(ui, monkeypatch):
     ui.until("A.state==='prompt' && !A.secret"); assert "got 8" in ui.js("return outputOf(A,A.blocks.at(-1))") and "hunter22" not in ui.js("return document.body.textContent")
     ui.js("show([...tabs.values()][1])"); assert ui.do("echo fine")[2] == "fine"
     ui.put("/usr/bin/env python3 ~/ask.py"); ui.key("Enter"); ui.until("cur.state==='busy'"); ui.js("openTab()"); ui.until("tabs.size===3 && cur.state==='prompt'"); told.clear(); ui.until("[...tabs.values()][1].secret"); ui.js("return 1"); assert told and told[0][0] == "A password is needed"
+
+
+def test_on_wayland_the_window_goes_through_x(monkeypatch):      # there, the side cart stopped the picture of the whole window
+    import main
+    monkeypatch.setattr(system, "MAC", False); monkeypatch.setattr(main.sys, "argv", ["main.py"]); monkeypatch.delenv("QT_QPA_PLATFORM", raising=False); monkeypatch.setenv("WAYLAND_DISPLAY", "wayland-0"); monkeypatch.setenv("DISPLAY", ":0")
+    assert main._platform() == ["-platform", "xcb;wayland"]
+    with monkeypatch.context() as m: m.setenv("QT_QPA_PLATFORM", "offscreen"); assert main._platform() == []       # your own choice counts
+    with monkeypatch.context() as m: m.delenv("DISPLAY"); assert main._platform() == []
+    with monkeypatch.context() as m: m.delenv("WAYLAND_DISPLAY"); assert main._platform() == []
+    monkeypatch.setattr(system, "MAC", True); assert main._platform() == [] and not main._x_on_wayland()
+
+
+def test_dragging_moves_and_resizes_the_window_until_you_let_go(ui, monkeypatch):
+    import main
+    from PyQt6.QtCore import QPoint, QRect, Qt
+    at, held = [QPoint(300, 100)], [Qt.MouseButton.LeftButton]
+    monkeypatch.setattr(main, "_x_on_wayland", lambda: True); monkeypatch.setattr(main.QCursor, "pos", lambda: at[0]); monkeypatch.setattr(main.QApplication, "mouseButtons", lambda: held[0])
+    w = ui.win; w.setGeometry(100, 80, 900, 600)
+    def drag(what, dx, dy):
+        w.bridge.windowDo(what); d = w.bridge._drag; at[0] = at[0] + QPoint(dx, dy); d.step(); held[0] = Qt.MouseButton.NoButton; d.step(); assert not d.timer.isActive(); held[0] = Qt.MouseButton.LeftButton; return w.geometry()
+    assert drag("move", 40, 25) == QRect(140, 105, 900, 600)
+    assert drag("size-se", 30, 20) == QRect(140, 105, 930, 620) and drag("size-nw", 10, 5) == QRect(150, 110, 920, 615)
+    g = drag("size-w", 5000, 0); assert g.right() == 1069 and g.width() >= 480                    # it never turns inside out
+
+
+def test_pressing_the_title_bar_selects_nothing(ui): assert ui.js("const e=new MouseEvent('mousedown',{button:2,bubbles:true,cancelable:true}); $('drag').dispatchEvent(e); return e.defaultPrevented") is (not system.MAC)

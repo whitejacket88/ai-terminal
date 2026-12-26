@@ -7,10 +7,11 @@ const count = l => l.length === 1 ? base(l[0]) : l.length + ' items';
 function news(text, bad = false) { fileNews = [text, bad]; const p = $('fnews'); if (p) { p.textContent = text; p.className = bad ? 'err' : 'dim'; p.hidden = !text; } }
 
 async function drawFiles() {
-  const me = ++filesTurn, root = cur && cur.place.cwd; if (!root) return;
+  const me = ++filesTurn, root = cur && cur.place.cwd, seen = new Map();
+  if (!root) return $('side').replaceChildren(panelHead('Files', iconBtn('×', 'Close', () => toggleLeft('files'))), el('p', 'dim', 'Looking for this tab’s folder…'));     // never what was there before
   if (root !== filesRoot) { filesRoot = root; picked.clear(); lastPick = ''; fileFind = ''; fileNews = ['', false]; naming = null; }
   if (projectsOpen && opt('workspace')) {
-    const l = await projectList(); if (me !== filesTurn || left !== 'files') return;
+    const l = await projectList(seen); if (me !== filesTurn || left !== 'files') return; filesSeen = seen;
     return $('side').replaceChildren(panelHead('Files', iconBtn('↻', 'Look again', () => drawFiles()), iconBtn('×', 'Close', () => toggleLeft('files'))), workspaceBar(), l);
   }
   const list = el('div', 'tree'); list.tabIndex = -1; list.dataset.path = root;
@@ -22,7 +23,7 @@ async function drawFiles() {
     try { const c = await call('changes', root); marks = new Map(c.files.map(f => [c.root + '/' + f.path, f.y === '?' ? 'new' : f.conflict ? 'bad' : 'mod'])); } catch { marks = new Map(); }
     const add = async (dir, depth) => {
       if (naming && !naming.path && naming.dir === dir) list.append(nameRow(depth));
-      let items; try { items = await call('files', dir); } catch (e) { list.append(el('p', 'dim', e.message)); return; }
+      let items; try { items = await call('files', dir); seen.set(dir, namesOf(items)); } catch (e) { seen.set(dir, ''); list.append(el('p', 'dim', e.message)); return; }
       for (const f of items) {
         if (!hiddenFiles && f.name[0] === '.') continue; const path = join(dir, f.name);
         list.append(naming && naming.path === path ? nameRow(depth, f) : fileRow(path, f, depth)); if (f.dir && openDirs.has(path) && depth < 12) await add(path, depth + 1);
@@ -31,7 +32,7 @@ async function drawFiles() {
     };
     await add(root, 0);
   }
-  if (me !== filesTurn || left !== 'files') return;
+  if (me !== filesTurn || left !== 'files') return; filesSeen = seen;
   const side = $('side'), old = side.querySelector('.tree'), y = old ? old.scrollTop : 0, had = document.activeElement, inTree = had && had.closest && had.closest('#side .tree'), inFind = had && had.id === 'fileq', at = inFind ? had.selectionStart : 0;
   for (const p of [...picked]) if (![...list.children].some(r => r.dataset.path === p)) picked.delete(p);
   const q = el('input'); q.id = 'fileq'; q.placeholder = 'Search this folder'; q.value = fileFind; q.setAttribute('aria-label', 'Search this folder'); let wait = 0;
@@ -45,6 +46,18 @@ async function drawFiles() {
   const n = $('fname'); if (n) { n.focus(); const dot = naming.path && !naming.isDir ? n.value.lastIndexOf('.') : 0; n.setSelectionRange(0, dot > 0 ? dot : n.value.length); n.scrollIntoView({ block: 'nearest' }); }
   else if (inFind) { q.focus(); q.setSelectionRange(at, at); } else if (inTree) focusRow(lastPick);
 }
+// An agent makes files without a command of yours: look now and then, and draw only when something came or went.
+let filesSeen = new Map(), looking = false;
+const namesOf = l => l.map(f => f.name + (f.dir ? '/' : '')).join('\n');
+function agentPlace(t) {                // a tab with a program has no prompt that tells where it is
+  bridge.place(t.id, r => { const p = JSON.parse(r); if (!tabs.has(t.id) || !p.cwd || p.cwd === t.place.cwd || t.place.cwd && p.cwd === home()) return; t.place = p; if (t === cur) panelsSoon(); });      // once it ended, only your home folder is left to tell
+}
+setInterval(async () => {
+  if (cur && cur.agent && (left || right)) agentPlace(cur);
+  const busy = () => left !== 'files' || naming || dragged || fileFind || document.querySelector('.popup'); if (looking || busy()) return;
+  looking = true; const seen = filesSeen;
+  try { for (const [dir, was] of seen) { const now = await call('files', dir).then(namesOf, () => ''); if (seen !== filesSeen || busy()) break; if (now !== was) { drawFiles(); break; } } } finally { looking = false; }
+}, 1200);
 const rows = () => [...document.querySelectorAll('#side .file[data-path]')], rowOf = p => rows().find(r => r.dataset.path === p);
 function focusRow(p) { const r = rowOf(p) || document.querySelector('#side .tree'); if (r) r.focus(); }
 function drawPicked() { for (const r of rows()) { r.classList.toggle('picked', picked.has(r.dataset.path)); r.classList.toggle('cut', !!(clip && clip.move && clip.paths.includes(r.dataset.path))); } }

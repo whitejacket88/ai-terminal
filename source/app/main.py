@@ -15,8 +15,8 @@ import time
 from pathlib import Path
 
 from PyQt6 import sip
-from PyQt6.QtCore import QObject, Qt, QTimer, QUrl, pyqtSignal, pyqtSlot
-from PyQt6.QtGui import QColor, QDesktopServices, QFontDatabase, QIcon
+from PyQt6.QtCore import QObject, QPoint, QRect, QSize, Qt, QTimer, QUrl, pyqtSignal, pyqtSlot
+from PyQt6.QtGui import QColor, QCursor, QDesktopServices, QFontDatabase, QIcon
 from PyQt6.QtWebChannel import QWebChannel
 from PyQt6.QtWebEngineCore import QWebEnginePage, QWebEngineSettings
 from PyQt6.QtWebEngineWidgets import QWebEngineView
@@ -479,7 +479,9 @@ class Bridge(QObject):
     def windowDo(self, what: str) -> None:
         w = self.window_
         h = w.windowHandle()
-        if what == "move" and h:
+        if (what == "move" or what.startswith("size-") and not w.isMaximized()) and _x_on_wayland():
+            self._drag = Drag(w, what[5:])
+        elif what == "move" and h:
             h.startSystemMove()
         elif what == "min":
             w.showMinimized()
@@ -510,6 +512,55 @@ class Bridge(QObject):
     @pyqtSlot(result=str)
     def paste(self) -> str:
         return QApplication.clipboard().text()
+
+
+def _platform() -> list[str]:
+    """On Wayland the window goes through X: there, opening the side cart stops the picture of the whole window (its view is a window
+    of its own, and Qt waits for a frame that never comes). Without X, Qt takes Wayland after all."""
+    on = not system.MAC and os.environ.get("WAYLAND_DISPLAY") and os.environ.get("DISPLAY") and not os.environ.get("QT_QPA_PLATFORM") and "-platform" not in sys.argv
+    return ["-platform", "xcb;wayland"] if on else []
+
+
+def _x_on_wayland() -> bool:
+    return not system.MAC and QApplication.platformName() == "xcb" and bool(os.environ.get("WAYLAND_DISPLAY"))
+
+
+class Drag(QObject):
+    """Moves the window with the mouse, or its edges (n, se...), until you let go. GNOME ignores Qt's own way for an X window on Wayland."""
+    def __init__(self, w, edges: str = ""):
+        super().__init__(w)
+        self.w, self.edges, self.at, self.was = w, edges, QCursor.pos(), w.geometry()
+        self.timer = QTimer(self)
+        self.timer.timeout.connect(self.step)
+        self.timer.start(10)
+
+    def step(self) -> None:
+        if not QApplication.mouseButtons() & Qt.MouseButton.LeftButton:
+            self.timer.stop()
+            return self.deleteLater()
+        w, r, now = self.w, self.was, QCursor.pos()
+        d = now - self.at
+        if self.edges:
+            r, low = QRect(r), w.minimumSizeHint().expandedTo(w.minimumSize()).expandedTo(QSize(480, 320))
+            if "e" in self.edges:
+                r.setRight(max(r.right() + d.x(), r.left() + low.width() - 1))
+            if "s" in self.edges:
+                r.setBottom(max(r.bottom() + d.y(), r.top() + low.height() - 1))
+            if "w" in self.edges:
+                r.setLeft(min(r.left() + d.x(), r.right() - low.width() + 1))
+            if "n" in self.edges:
+                r.setTop(min(r.top() + d.y(), r.bottom() - low.height() + 1))
+            return w.setGeometry(r) if r != w.geometry() else None
+        if w.isMaximized():
+            if d.manhattanLength() < 12:
+                return
+            part = (self.at.x() - r.x()) / max(1, r.width())        # it gets its own size back, still under the mouse
+            size = w.normalGeometry().size()
+            w.showNormal()
+            self.was = QRect(QPoint(round(self.at.x() - size.width() * part), r.y()), size)
+            return
+        if (to := r.topLeft() + d) != w.pos():
+            w.move(to)
 
 
 class Page(QWebEnginePage):
@@ -622,7 +673,7 @@ def main() -> int:
     system.login_environment()
     if "--check" in sys.argv:
         system.no_dock_icon()
-    app = QApplication(sys.argv)
+    app = QApplication(sys.argv + _platform())
     app.setApplicationName(NAME)
     app.setDesktopFileName("claude-terminal")     # Wayland finds the icon through the apps menu entry (run.sh --add-to-menu)
     app.setWindowIcon(QIcon(str(HERE / "icon.svg")))
