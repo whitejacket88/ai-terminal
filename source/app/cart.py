@@ -17,6 +17,8 @@ from PyQt6.QtCore import Qt, QUrl
 from PyQt6.QtWebEngineCore import QWebEngineLoadingInfo, QWebEnginePage, QWebEngineProfile, QWebEngineSettings
 from PyQt6.QtWebEngineWidgets import QWebEngineView
 
+import system
+
 
 def _near(host: str) -> bool:
     """On this computer or in your own network: usually without https."""
@@ -137,6 +139,7 @@ class Cart:
 
     def dispose(self) -> None:
         self.page.blockSignals(True)
-        sip.delete(self.page)               # before its profile
-        sip.delete(self.view)
+        if system.MAC:
+            sip.delete(self.page)           # before its profile
+        sip.delete(self.view)               # on Linux it takes its page along: a view that lost its page first crashes there
         sip.delete(self.profile)

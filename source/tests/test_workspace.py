@@ -42,8 +42,7 @@ def test_choosing_a_workspace_lists_its_projects(ui, ws):
 def test_clicking_a_project_opens_it_in_this_tab(ui, ws):
     ui.js("toggleLeft('files')"); ui.until("$('wsbar')"); ui.js("$('wsbar').querySelector('button').click()")
     ui.until("document.querySelector('#side .project')"); ui.js("document.querySelector('#side .project').click()")
-    ui.until(f"cur.place.cwd==={json.dumps(str(ws / 'alpha'))} && document.querySelector('#side .tree .file:not(.project)')")
-    assert ui.js("return document.querySelector('#side .tree .file').dataset.path") == str(ws / "alpha/src")
+    ui.until(f"cur.place.cwd==={json.dumps(str(ws / 'alpha'))} && document.querySelector('#side .tree .file')?.dataset.path==={json.dumps(str(ws / 'alpha/src'))}")      # the old folder's files can still show for a moment
 
 
 def test_new_project_makes_a_folder_and_opens_it(ui, ws):
